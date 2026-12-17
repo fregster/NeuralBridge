@@ -24,9 +24,6 @@ from custom_components.neuralbridge.const import (
     CONF_GUARD_RAIL_ENABLED_FOR_AGENT,
     CONF_OLLAMA_MODEL,
     CONF_PRIORITY,
-    DATA_CIRCUIT_BREAKER,
-    DATA_PREFERENCE_MEMORY,
-    DATA_STATISTICS,
     DOMAIN,
     SIGNAL_PREFERENCES_UPDATED,
     SIGNAL_STATS_UPDATED,
@@ -42,6 +39,8 @@ from custom_components.neuralbridge.statistics import AgentStatistics
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+
+    from tests.conftest import RuntimeDataFactory
 
 
 # ---------------------------------------------------------------------------
@@ -214,26 +213,26 @@ async def test_async_setup_entry_registers_sensors(
     mock_config_entry: MockConfigEntry,
     statistics: AgentStatistics,
     circuit_breaker: CircuitBreaker,
+    make_runtime_data: RuntimeDataFactory,
 ) -> None:
-    """async_setup_entry creates one NeuralBridgeStatsSensor and no agent sensors when no agents."""
+    """async_setup_entry creates the stats and preferences sensors and no agent sensors."""
     mock_config_entry.add_to_hass(hass)
-    hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {
-        DATA_STATISTICS: statistics,
-        DATA_CIRCUIT_BREAKER: circuit_breaker,
-    }
+    make_runtime_data(mock_config_entry, statistics=statistics, circuit_breaker=circuit_breaker)
 
     added: list = []
     await async_setup_entry(hass, mock_config_entry, added.append)
 
     entities = added[0]
-    assert len(entities) == 1
+    assert len(entities) == 2
     assert isinstance(entities[0], NeuralBridgeStatsSensor)
+    assert isinstance(entities[1], NeuralBridgePreferencesSensor)
 
 
 async def test_async_setup_entry_creates_per_agent_sensors(
     hass: HomeAssistant,
     statistics: AgentStatistics,
     circuit_breaker: CircuitBreaker,
+    make_runtime_data: RuntimeDataFactory,
 ) -> None:
     """async_setup_entry creates one per-agent sensor for each configured agent."""
     agent1 = _make_ollama_agent(agent_id="a1", name="Llama3")
@@ -243,17 +242,14 @@ async def test_async_setup_entry_creates_per_agent_sensors(
         data={CONF_AGENTS: [agent1, agent2]},
     )
     entry.add_to_hass(hass)
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
-        DATA_STATISTICS: statistics,
-        DATA_CIRCUIT_BREAKER: circuit_breaker,
-    }
+    make_runtime_data(entry, statistics=statistics, circuit_breaker=circuit_breaker)
 
     added: list = []
     await async_setup_entry(hass, entry, added.append)
 
     entities = added[0]
-    # 1 global stats sensor + 2 agent sensors
-    assert len(entities) == 3
+    # 1 global stats sensor + 2 agent sensors + 1 preferences sensor
+    assert len(entities) == 4
     assert isinstance(entities[0], NeuralBridgeStatsSensor)
     assert isinstance(entities[1], NeuralBridgeAgentSensor)
     assert isinstance(entities[2], NeuralBridgeAgentSensor)
@@ -678,14 +674,16 @@ async def test_async_setup_entry_creates_preferences_sensor_when_memory_present(
     statistics: AgentStatistics,
     circuit_breaker: CircuitBreaker,
     pref_memory_mock: MagicMock,
+    make_runtime_data: RuntimeDataFactory,
 ) -> None:
-    """async_setup_entry creates a NeuralBridgePreferencesSensor when memory is present."""
+    """async_setup_entry creates a NeuralBridgePreferencesSensor for the entry's memory."""
     mock_config_entry.add_to_hass(hass)
-    hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {
-        DATA_STATISTICS: statistics,
-        DATA_CIRCUIT_BREAKER: circuit_breaker,
-        DATA_PREFERENCE_MEMORY: pref_memory_mock,
-    }
+    make_runtime_data(
+        mock_config_entry,
+        statistics=statistics,
+        circuit_breaker=circuit_breaker,
+        preference_memory=pref_memory_mock,
+    )
 
     added: list = []
     await async_setup_entry(hass, mock_config_entry, added.append)
@@ -744,7 +742,6 @@ async def test_preferences_sensor_async_added_to_hass_subscribes(
     from homeassistant.helpers.dispatcher import async_dispatcher_send  # noqa: PLC0415
 
     mock_config_entry.add_to_hass(hass)
-    hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {}
 
     prefs_sensor.hass = hass  # type: ignore[assignment]
 

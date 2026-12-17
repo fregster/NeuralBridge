@@ -10,7 +10,8 @@ from homeassistant.const import Platform
 from homeassistant.helpers import config_validation as cv
 
 if TYPE_CHECKING:
-    from homeassistant.config_entries import ConfigEntry
+    from collections.abc import Iterator
+
     from homeassistant.core import HomeAssistant, ServiceCall
 
 from .agent_benchmark import AgentBenchmarker
@@ -25,13 +26,6 @@ from .const import (
     CONF_RESPONSE_CACHE_SEMANTIC,
     CONF_RESPONSE_CACHE_TTL,
     CONF_SEMANTIC_CACHE_TTL,
-    DATA_BENCHMARKER,
-    DATA_CIRCUIT_BREAKER,
-    DATA_ENTITY_CONTEXT,
-    DATA_PREFERENCE_MEMORY,
-    DATA_RESPONSE_CACHE,
-    DATA_SESSION_MEMORY,
-    DATA_STATISTICS,
     DEFAULT_BENCHMARK_DEBUG_LOGGING,
     DEFAULT_BENCHMARK_INTER_PROBE_DELAY,
     DEFAULT_BENCHMARK_WARM_UP_DELAY,
@@ -58,6 +52,7 @@ from .preference_memory import (
     PreferenceMemory,
 )
 from .response_cache import ResponseCache
+from .runtime_data import NeuralBridgeConfigEntry, NeuralBridgeData, get_runtime_data, merged_config
 from .session_memory import SessionMemory
 from .statistics import AgentStatistics
 
@@ -70,19 +65,27 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 _CLEAR_CONVERSATION_SCHEMA = vol.Schema({vol.Required("conversation_id"): cv.string})
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+def _iter_runtime_data(
+    hass: HomeAssistant,
+) -> Iterator[tuple[NeuralBridgeConfigEntry, NeuralBridgeData]]:
+    """Yield every NeuralBridge entry that has runtime data, with that data."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        data = get_runtime_data(entry)
+        if data is not None:
+            yield entry, data
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry) -> bool:
     """Set up NeuralBridge from a config entry."""
     _LOGGER.debug("Setting up NeuralBridge integration")
 
     # Create shared objects and store alongside config data
     statistics = AgentStatistics()
-    merged_config = {**entry.data, **entry.options}
-    cache_enabled = merged_config.get(CONF_RESPONSE_CACHE_ENABLED, DEFAULT_RESPONSE_CACHE_ENABLED)
-    cache_ttl = merged_config.get(CONF_RESPONSE_CACHE_TTL, DEFAULT_RESPONSE_CACHE_TTL)
-    cache_semantic = merged_config.get(
-        CONF_RESPONSE_CACHE_SEMANTIC, DEFAULT_RESPONSE_CACHE_SEMANTIC
-    )
-    cache_semantic_ttl = merged_config.get(CONF_SEMANTIC_CACHE_TTL, DEFAULT_SEMANTIC_CACHE_TTL)
+    config = merged_config(entry)
+    cache_enabled = config.get(CONF_RESPONSE_CACHE_ENABLED, DEFAULT_RESPONSE_CACHE_ENABLED)
+    cache_ttl = config.get(CONF_RESPONSE_CACHE_TTL, DEFAULT_RESPONSE_CACHE_TTL)
+    cache_semantic = config.get(CONF_RESPONSE_CACHE_SEMANTIC, DEFAULT_RESPONSE_CACHE_SEMANTIC)
+    cache_semantic_ttl = config.get(CONF_SEMANTIC_CACHE_TTL, DEFAULT_SEMANTIC_CACHE_TTL)
     response_cache = ResponseCache(
         enabled=cache_enabled,
         ttl_seconds=cache_ttl,
@@ -102,9 +105,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entity_context = EntityContextCache()
 
     # Feature 14 — Agent Benchmark Profiling
-    warm_up_delay = merged_config.get(CONF_BENCHMARK_WARM_UP_DELAY, DEFAULT_BENCHMARK_WARM_UP_DELAY)
-    debug_probes = merged_config.get(CONF_BENCHMARK_DEBUG_LOGGING, DEFAULT_BENCHMARK_DEBUG_LOGGING)
-    inter_probe_delay = merged_config.get(
+    warm_up_delay = config.get(CONF_BENCHMARK_WARM_UP_DELAY, DEFAULT_BENCHMARK_WARM_UP_DELAY)
+    debug_probes = config.get(CONF_BENCHMARK_DEBUG_LOGGING, DEFAULT_BENCHMARK_DEBUG_LOGGING)
+    inter_probe_delay = config.get(
         CONF_BENCHMARK_INTER_PROBE_DELAY, DEFAULT_BENCHMARK_INTER_PROBE_DELAY
     )
     benchmarker = AgentBenchmarker(
@@ -116,27 +119,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await benchmarker.async_load()
 
     # Feature 15 — Adaptive Preference Learning
-    max_entries = int(
-        merged_config.get(CONF_PREFERENCE_MAX_ENTRIES, DEFAULT_PREFERENCE_MAX_ENTRIES)
-    )
+    max_entries = int(config.get(CONF_PREFERENCE_MAX_ENTRIES, DEFAULT_PREFERENCE_MAX_ENTRIES))
     preference_memory = PreferenceMemory(hass, entry.entry_id, max_entries=max_entries)
     await preference_memory.async_load()
 
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {
-        **entry.data,
-        **entry.options,
-        DATA_STATISTICS: statistics,
-        DATA_RESPONSE_CACHE: response_cache,
-        DATA_SESSION_MEMORY: session_memory,
-        DATA_CIRCUIT_BREAKER: circuit_breaker,
-        DATA_ENTITY_CONTEXT: entity_context,
-        DATA_BENCHMARKER: benchmarker,
-        DATA_PREFERENCE_MEMORY: preference_memory,
-    }
+    entry.runtime_data = NeuralBridgeData(
+        statistics=statistics,
+        response_cache=response_cache,
+        session_memory=session_memory,
+        circuit_breaker=circuit_breaker,
+        entity_context=entity_context,
+        benchmarker=benchmarker,
+        preference_memory=preference_memory,
+    )
 
     # Schedule background benchmark runs for all configured agents
-    agents: list[dict[str, Any]] = merged_config.get(CONF_AGENTS, [])
+    agents: list[dict[str, Any]] = config.get(CONF_AGENTS, [])
     for agent_config in agents:
         agent_id: str = agent_config.get("id", "")
         if not agent_id:
@@ -179,10 +177,8 @@ def _register_clear_conversation_service(hass: HomeAssistant) -> None:
         """
         conversation_id: str = call.data["conversation_id"]
         _LOGGER.debug("Clearing conversation session: %s", conversation_id)
-        for entry_data in hass.data.get(DOMAIN, {}).values():
-            memory: SessionMemory | None = entry_data.get(DATA_SESSION_MEMORY)
-            if memory is not None:
-                memory.clear_session(conversation_id)
+        for _entry, data in _iter_runtime_data(hass):
+            data.session_memory.clear_session(conversation_id)
 
     hass.services.async_register(
         DOMAIN,
@@ -208,19 +204,12 @@ def _register_run_benchmark_service(hass: HomeAssistant) -> None:
         """
         agent_id: str = call.data["agent_id"]
         _LOGGER.debug("run_benchmark service called for agent_id=%s", agent_id)
-        for entry_data in hass.data.get(DOMAIN, {}).values():
-            nb: AgentBenchmarker | None = entry_data.get(DATA_BENCHMARKER)
-            if nb is None:
-                continue
+        for entry, data in _iter_runtime_data(hass):
+            nb = data.benchmarker
             profile = nb.get_profile(agent_id)
             if profile is None:
                 continue
-            # Find the agent config matching the id
-            agents: list[dict[str, Any]] = []
-            for key, value in entry_data.items():
-                if key == CONF_AGENTS:
-                    agents = value
-                    break
+            agents: list[dict[str, Any]] = merged_config(entry).get(CONF_AGENTS, [])
             agent_config = next((a for a in agents if a.get("id") == agent_id), None)
             if agent_config is not None:
                 await nb.async_schedule_benchmark(agent_id, agent_config)
@@ -247,11 +236,8 @@ def _register_clear_preferences_service(hass: HomeAssistant) -> None:
             call: The service call (no parameters required).
         """
         _LOGGER.debug("clear_preferences service called")
-        for entry_data in hass.data.get(DOMAIN, {}).values():
-            pm: PreferenceMemory | None = entry_data.get(DATA_PREFERENCE_MEMORY)
-            if pm is None:
-                continue
-            removed = await pm.clear()
+        for _entry, data in _iter_runtime_data(hass):
+            removed = await data.preference_memory.clear()
             _LOGGER.info("Cleared %d preference(s)", removed)
 
     hass.services.async_register(
@@ -291,10 +277,8 @@ def _register_manage_preference_service(hass: HomeAssistant) -> None:
         category: str = call.data.get("category", PREF_CATEGORY_SOURCE)
 
         _LOGGER.debug("manage_preference service: action=%s key=%s", action, key)
-        for entry_data in hass.data.get(DOMAIN, {}).values():
-            pm: PreferenceMemory | None = entry_data.get(DATA_PREFERENCE_MEMORY)
-            if pm is None:
-                continue
+        for _entry, data in _iter_runtime_data(hass):
+            pm = data.preference_memory
             if action == "remove":
                 await pm.reject(key)
             else:
@@ -312,35 +296,30 @@ def _register_manage_preference_service(hass: HomeAssistant) -> None:
     )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry) -> bool:
     """Unload a config entry."""
     _LOGGER.debug("Unloading NeuralBridge integration")
 
     # Cancel any pending benchmark tasks before unloading
-    entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
-    benchmarker: AgentBenchmarker | None = entry_data.get(DATA_BENCHMARKER)
-    if benchmarker is not None:
-        benchmarker.cancel_all_pending()
+    entry.runtime_data.benchmarker.cancel_all_pending()
 
     # Unload the conversation platform
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
-    if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
-        # Remove services when the last entry is unloaded
-        if not hass.data[DOMAIN]:
-            hass.services.async_remove(DOMAIN, SERVICE_CLEAR_CONVERSATION)
-            for svc in (
-                SERVICE_RUN_BENCHMARK,
-                SERVICE_CLEAR_PREFERENCES,
-                SERVICE_MANAGE_PREFERENCE,
-            ):
-                if hass.services.has_service(DOMAIN, svc):
-                    hass.services.async_remove(DOMAIN, svc)
+    # Remove services when the last entry is unloaded
+    if unload_ok and not any(e is not entry for e, _data in _iter_runtime_data(hass)):
+        hass.services.async_remove(DOMAIN, SERVICE_CLEAR_CONVERSATION)
+        for svc in (
+            SERVICE_RUN_BENCHMARK,
+            SERVICE_CLEAR_PREFERENCES,
+            SERVICE_MANAGE_PREFERENCE,
+        ):
+            if hass.services.has_service(DOMAIN, svc):
+                hass.services.async_remove(DOMAIN, svc)
 
     return unload_ok
 
 
-async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_reload_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry) -> None:
     """Reload the config entry when it changes."""
     await hass.config_entries.async_reload(entry.entry_id)

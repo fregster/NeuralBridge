@@ -15,12 +15,6 @@ from custom_components.neuralbridge.const import (
     CONF_AGENT_TYPE,
     CONF_AGENTS,
     CONF_PRIORITY,
-    DATA_BENCHMARKER,
-    DATA_CIRCUIT_BREAKER,
-    DATA_ENTITY_CONTEXT,
-    DATA_PREFERENCE_MEMORY,
-    DATA_SESSION_MEMORY,
-    DATA_STATISTICS,
     DOMAIN,
     SERVICE_CLEAR_CONVERSATION,
     SERVICE_CLEAR_PREFERENCES,
@@ -28,6 +22,7 @@ from custom_components.neuralbridge.const import (
     SERVICE_RUN_BENCHMARK,
 )
 from custom_components.neuralbridge.entity_context import EntityContextCache
+from custom_components.neuralbridge.runtime_data import NeuralBridgeData
 from custom_components.neuralbridge.statistics import AgentStatistics
 
 if TYPE_CHECKING:
@@ -42,7 +37,7 @@ async def test_setup_entry(hass: HomeAssistant, mock_config_entry: MockConfigEnt
     # test doesn't need the full HA integration loader to be active.
     result = await _setup(hass, mock_config_entry)
     assert result
-    assert DOMAIN in hass.data
+    assert isinstance(mock_config_entry.runtime_data, NeuralBridgeData)
 
 
 async def test_unload_entry(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -> None:
@@ -50,7 +45,7 @@ async def test_unload_entry(hass: HomeAssistant, mock_config_entry: MockConfigEn
     await _setup(hass, mock_config_entry)
     result = await _unload(hass, mock_config_entry)
     assert result
-    assert mock_config_entry.entry_id not in hass.data[DOMAIN]
+    assert not hass.services.has_service(DOMAIN, SERVICE_CLEAR_CONVERSATION)
 
 
 # ---------------------------------------------------------------------------
@@ -110,8 +105,8 @@ async def test_clear_conversation_service_clears_session(
     """Calling clear_conversation removes the given conversation_id from SessionMemory."""
     await _setup(hass, mock_config_entry)
 
-    # Seed session memory directly via hass.data
-    memory: SessionMemory = hass.data[DOMAIN][mock_config_entry.entry_id][DATA_SESSION_MEMORY]
+    # Seed session memory directly via runtime_data
+    memory: SessionMemory = mock_config_entry.runtime_data.session_memory
     memory.add_turn("conv-to-clear", "hello", "world")
     assert memory.session_count() == 1
 
@@ -174,41 +169,35 @@ async def test_async_reload_entry_calls_async_reload(
 
 
 # ---------------------------------------------------------------------------
-# DATA_CIRCUIT_BREAKER stored in hass.data
+# Shared objects stored on entry.runtime_data
 # ---------------------------------------------------------------------------
 
 
 async def test_setup_entry_stores_circuit_breaker(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """async_setup_entry stores a CircuitBreaker instance in hass.data."""
+    """async_setup_entry stores a CircuitBreaker on runtime_data."""
     await _setup(hass, mock_config_entry)
 
-    entry_data = hass.data[DOMAIN][mock_config_entry.entry_id]
-    assert DATA_CIRCUIT_BREAKER in entry_data
-    assert isinstance(entry_data[DATA_CIRCUIT_BREAKER], CircuitBreaker)
+    assert isinstance(mock_config_entry.runtime_data.circuit_breaker, CircuitBreaker)
 
 
 async def test_setup_entry_stores_statistics(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """async_setup_entry stores an AgentStatistics instance in hass.data."""
+    """async_setup_entry stores AgentStatistics on runtime_data."""
     await _setup(hass, mock_config_entry)
 
-    entry_data = hass.data[DOMAIN][mock_config_entry.entry_id]
-    assert DATA_STATISTICS in entry_data
-    assert isinstance(entry_data[DATA_STATISTICS], AgentStatistics)
+    assert isinstance(mock_config_entry.runtime_data.statistics, AgentStatistics)
 
 
 async def test_setup_entry_stores_entity_context_cache(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """async_setup_entry stores an EntityContextCache instance in hass.data."""
+    """async_setup_entry stores an EntityContextCache on runtime_data."""
     await _setup(hass, mock_config_entry)
 
-    entry_data = hass.data[DOMAIN][mock_config_entry.entry_id]
-    assert DATA_ENTITY_CONTEXT in entry_data
-    assert isinstance(entry_data[DATA_ENTITY_CONTEXT], EntityContextCache)
+    assert isinstance(mock_config_entry.runtime_data.entity_context, EntityContextCache)
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +282,7 @@ async def test_run_benchmark_service_triggers_schedule(hass: HomeAssistant) -> N
         entry.add_to_hass(hass)
         await async_setup_entry(hass, entry)
         # Ensure profile exists in the benchmarker
-        nb: AgentBenchmarker = hass.data[DOMAIN][entry.entry_id][DATA_BENCHMARKER]
+        nb: AgentBenchmarker = entry.runtime_data.benchmarker
         nb.ensure_profile(agent_cfg)
 
         await hass.services.async_call(
@@ -375,38 +364,6 @@ async def test_setup_entry_skips_agent_without_id(
 
 
 # ---------------------------------------------------------------------------
-# __init__.py line 177 — continue when DATA_BENCHMARKER is None
-# ---------------------------------------------------------------------------
-
-
-async def test_run_benchmark_service_skips_entry_with_none_benchmarker(
-    hass: "HomeAssistant",
-) -> None:
-    """run_benchmark service skips entries where DATA_BENCHMARKER is None (line 177)."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="NeuralBridge None Bench",
-        data={CONF_AGENTS: []},
-        unique_id="none_bench_test_entry",
-    )
-
-    with patch(_SETUP_PATCH, return_value=None):
-        entry.add_to_hass(hass)
-        await async_setup_entry(hass, entry)
-
-    # Explicitly set DATA_BENCHMARKER to None so line 177 is hit
-    hass.data[DOMAIN][entry.entry_id][DATA_BENCHMARKER] = None
-
-    # Should not raise — the service handler just continues past this entry
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_RUN_BENCHMARK,
-        {"agent_id": "any-agent"},
-        blocking=True,
-    )
-
-
-# ---------------------------------------------------------------------------
 # Preference services (Feature 15)
 # ---------------------------------------------------------------------------
 
@@ -429,7 +386,7 @@ async def test_clear_preferences_service_clears_memory(
     # Inject a mock PreferenceMemory
     mock_pm = AsyncMock()
     mock_pm.clear = AsyncMock(return_value=2)
-    hass.data[DOMAIN][entry.entry_id][DATA_PREFERENCE_MEMORY] = mock_pm
+    entry.runtime_data.preference_memory = mock_pm
 
     await hass.services.async_call(
         DOMAIN,
@@ -439,33 +396,6 @@ async def test_clear_preferences_service_clears_memory(
     )
 
     mock_pm.clear.assert_awaited_once()
-
-
-async def test_clear_preferences_service_skips_entry_without_memory(
-    hass: "HomeAssistant",
-) -> None:
-    """clear_preferences service is a no-op when DATA_PREFERENCE_MEMORY is None."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="NeuralBridge Prefs None",
-        data={CONF_AGENTS: []},
-        unique_id="test_clear_prefs_none_entry",
-    )
-
-    with patch(_SETUP_PATCH, return_value=None):
-        entry.add_to_hass(hass)
-        await async_setup_entry(hass, entry)
-
-    # Explicitly set preference memory to None
-    hass.data[DOMAIN][entry.entry_id][DATA_PREFERENCE_MEMORY] = None
-
-    # Should not raise
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_CLEAR_PREFERENCES,
-        {},
-        blocking=True,
-    )
 
 
 async def test_manage_preference_service_add(
@@ -486,7 +416,7 @@ async def test_manage_preference_service_add(
     mock_pm = AsyncMock()
     mock_pm.upsert = AsyncMock()
     mock_pm.reject = AsyncMock()
-    hass.data[DOMAIN][entry.entry_id][DATA_PREFERENCE_MEMORY] = mock_pm
+    entry.runtime_data.preference_memory = mock_pm
 
     await hass.services.async_call(
         DOMAIN,
@@ -517,7 +447,7 @@ async def test_manage_preference_service_remove(
     mock_pm = AsyncMock()
     mock_pm.upsert = AsyncMock()
     mock_pm.reject = AsyncMock(return_value=True)
-    hass.data[DOMAIN][entry.entry_id][DATA_PREFERENCE_MEMORY] = mock_pm
+    entry.runtime_data.preference_memory = mock_pm
 
     await hass.services.async_call(
         DOMAIN,
@@ -528,29 +458,3 @@ async def test_manage_preference_service_remove(
 
     mock_pm.reject.assert_awaited_once_with("news_source")
     mock_pm.upsert.assert_not_awaited()
-
-
-async def test_manage_preference_service_skips_entry_without_memory(
-    hass: "HomeAssistant",
-) -> None:
-    """manage_preference service is a no-op when DATA_PREFERENCE_MEMORY is None."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="NeuralBridge Manage Prefs No Mem",
-        data={CONF_AGENTS: []},
-        unique_id="test_manage_prefs_no_mem_entry",
-    )
-
-    with patch(_SETUP_PATCH, return_value=None):
-        entry.add_to_hass(hass)
-        await async_setup_entry(hass, entry)
-
-    hass.data[DOMAIN][entry.entry_id][DATA_PREFERENCE_MEMORY] = None
-
-    # Should not raise
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_MANAGE_PREFERENCE,
-        {"action": "add", "key": "news_source", "value": "BBC", "category": "source"},
-        blocking=True,
-    )

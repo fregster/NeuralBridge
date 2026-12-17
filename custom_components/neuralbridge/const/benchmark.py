@@ -1,7 +1,7 @@
 """Agent benchmark / profiling constants for NeuralBridge (Feature 14).
 
 Covers: probe suite versioning, warm-up and inter-probe delays,
-storage keys, HA events and services, and the hass.data key.
+storage keys, HA events and services.
 
 NOTE: CONF_AGENT_RE_BENCHMARK is intentionally absent — re_benchmark_on_save
 is owned exclusively by BenchmarkProfile in HA storage, never by the agent
@@ -39,6 +39,3 @@ EVENT_BENCHMARK_FAILED: Final = f"{DOMAIN}_benchmark_failed"
 
 # ── HA services ───────────────────────────────────────────────────────────────
 SERVICE_RUN_BENCHMARK: Final = "run_benchmark"
-
-# ── hass.data sub-key ─────────────────────────────────────────────────────────
-DATA_BENCHMARKER: Final = "benchmarker"

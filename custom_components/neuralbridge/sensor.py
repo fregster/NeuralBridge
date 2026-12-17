@@ -28,14 +28,9 @@ from .const import (
     CONF_GUARD_RAIL_ENABLED_FOR_AGENT,
     CONF_OLLAMA_MODEL,
     CONF_PRIORITY,
-    DATA_BENCHMARKER,
-    DATA_CIRCUIT_BREAKER,
-    DATA_PREFERENCE_MEMORY,
-    DATA_STATISTICS,
     DEFAULT_AGENT_CACHE_ENABLED,
     DEFAULT_AGENT_ENABLED,
     DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
-    DOMAIN,
     PRIORITY_ROUTER,
     SIGNAL_PREFERENCES_UPDATED,
     SIGNAL_STATS_UPDATED,
@@ -48,12 +43,13 @@ if TYPE_CHECKING:
     from .agent_benchmark import AgentBenchmarker
     from .circuit_breaker import CircuitBreaker
     from .preference_memory import PreferenceMemory
+    from .runtime_data import NeuralBridgeConfigEntry
     from .statistics import AgentStatistics, AgentStats
 
 
 async def async_setup_entry(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    hass: HomeAssistant,  # noqa: ARG001 - platform setup signature required by HA
+    config_entry: NeuralBridgeConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the NeuralBridge sensor entities.
@@ -66,11 +62,11 @@ async def async_setup_entry(
         config_entry: The integration's config entry.
         async_add_entities: Callback to register new entities.
     """
-    entry_data = hass.data[DOMAIN][config_entry.entry_id]
-    statistics: AgentStatistics = entry_data[DATA_STATISTICS]
-    circuit_breaker: CircuitBreaker = entry_data[DATA_CIRCUIT_BREAKER]
-    benchmarker: AgentBenchmarker | None = entry_data.get(DATA_BENCHMARKER)
-    preference_memory: PreferenceMemory | None = entry_data.get(DATA_PREFERENCE_MEMORY)
+    data = config_entry.runtime_data
+    statistics = data.statistics
+    circuit_breaker = data.circuit_breaker
+    benchmarker = data.benchmarker
+    preference_memory = data.preference_memory
     agents: list[dict[str, Any]] = config_entry.data.get(CONF_AGENTS, [])
 
     entities: list[SensorEntity] = [NeuralBridgeStatsSensor(config_entry, statistics)]
@@ -78,8 +74,7 @@ async def async_setup_entry(
         NeuralBridgeAgentSensor(config_entry, agent, statistics, circuit_breaker, benchmarker)
         for agent in agents
     )
-    if preference_memory is not None:
-        entities.append(NeuralBridgePreferencesSensor(config_entry, preference_memory))
+    entities.append(NeuralBridgePreferencesSensor(config_entry, preference_memory))
     async_add_entities(entities)
 
 

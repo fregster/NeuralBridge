@@ -94,7 +94,7 @@ class AgentStats:
 class AgentStatistics:
     """Aggregated statistics for all NeuralBridge agents.
 
-    Instances of this class are stored in ``hass.data`` and shared between the
+    Instances of this class live on the entry's ``runtime_data`` and are shared between the
     conversation entity (writer) and the sensor entity (reader).
     """
 
