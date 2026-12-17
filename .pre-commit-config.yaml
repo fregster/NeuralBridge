@@ -3,25 +3,20 @@
 # before they reach CI.
 #
 # Setup (one-time, after cloning):
-#   pip install pre-commit
-#   pre-commit install
+#   uv sync
+#   uv run pre-commit install
 #
 # Run manually against all files:
-#   pre-commit run --all-files
+#   uv run pre-commit run --all-files
 
 repos:
-  - repo: https://github.com/psf/black
-    rev: 26.1.0
-    hooks:
-      - id: black
-        language_version: python3.12
-        args: ["--line-length=100"]
-
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.1
+    # Keep in step with the ruff pin in pyproject.toml ([dependency-groups] lint).
+    rev: v0.17.7
     hooks:
       - id: ruff
         args: ["--fix"]
+      - id: ruff-format
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

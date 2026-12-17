@@ -1,25 +1,61 @@
-[tool.black]
-line-length = 100
-target-version = ['py313']
-include = '\.pyi?$'
-extend-exclude = '''
-/(
-    \.eggs
-  | \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | _build
-  | buck-out
-  | build
-  | dist
-)/
-'''
+[project]
+name = "neuralbridge"
+# Keep in step with custom_components/neuralbridge/manifest.json "version".
+version = "0.1.0"
+description = "Priority-based multi-agent AI router for the Home Assistant Assist pipeline"
+readme = "README.md"
+requires-python = ">=3.14.2,<3.15"
+# The integration ships through HACS; runtime requirements live in manifest.json.
+dependencies = []
+
+[tool.uv]
+# Not an installable package: uv only manages the development environment.
+package = false
+default-groups = ["dev"]
+
+[dependency-groups]
+dev = [
+    { include-group = "lint" },
+    { include-group = "test" },
+    { include-group = "ha" },
+]
+lint = [
+    "ruff==0.17.7",
+    "mypy==2.5.0",
+    "codespell>=2.4",
+    "pre-commit>=4.7",
+]
+test = [
+    "pytest>=9.0",
+    "pytest-asyncio>=1.3",
+    "pytest-cov>=7.0",
+    "pytest-timeout>=2.4",
+    "pytest-randomly>=3.16",
+    "hypothesis>=6.130",
+]
+# Home Assistant test harness. pytest-homeassistant-custom-component 0.13.375 pins
+# homeassistant==2026.10.4. This pin is bumped deliberately (with the conversation
+# requirements below), never floated: a floating harness lets HA API changes break the
+# suite without any change on our side.
+ha = [
+    "pytest-homeassistant-custom-component==0.13.375",
+    # Requirements of HA's conversation component, which the harness does not install.
+    # Must match homeassistant/components/conversation/manifest.json and
+    # homeassistant/package_constraints.txt for the HA pinned above, or every module
+    # importing homeassistant.components.conversation fails to collect.
+    "hassil==3.12.1",
+    "home-assistant-intents==2026.10.6",
+    "gazetteer-matcher==1.1.0",
+    # NeuralBridge runtime requirement (manifest.json); detoxify is optional and mocked.
+    "better-profanity>=0.7.0",
+]
 
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "py314"
+
+[tool.ruff.format]
+docstring-code-format = true
 
 [tool.ruff.lint]
 select = [
@@ -41,7 +77,7 @@ select = [
     "RUF",  # ruff-specific rules
 ]
 ignore = [
-    "E501",   # line too long, handled by black
+    "E501",   # line too long, handled by ruff format
     "S101",   # assert usage (OK in tests)
     "PLR0913", # too many arguments (sometimes necessary)
 ]
@@ -63,7 +99,7 @@ max-returns = 6
 max-statements = 50
 
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.14"
 strict = true
 show_error_codes = true
 follow_imports = "silent"
@@ -78,13 +114,14 @@ disallow_any_generics = true
 disallow_subclassing_any = true
 check_untyped_defs = true
 
+# Home Assistant 2026.10+ aliases `voluptuous` to probatio at runtime (see
+# homeassistant/__init__.py) and annotates its APIs with probatio types, while the
+# installed voluptuous package carries its own, incompatible types. The integration must
+# keep importing voluptuous to support the minimum HA (2026.3, before probatio), so treat
+# voluptuous as untyped. Remove when the minimum HA ships probatio and the code moves to it.
 [[tool.mypy.overrides]]
-module = "tests.*"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = ["custom_components.neuralbridge.languages_loader", "custom_components.neuralbridge.guard_rail"]
-ignore_missing_imports = true
+module = ["voluptuous", "voluptuous.*"]
+follow_imports = "skip"
 
 [[tool.mypy.overrides]]
 module = ["better_profanity.*", "detoxify.*"]
@@ -122,3 +159,18 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = [
+    "--cov=custom_components.neuralbridge",
+    "--cov-report=html",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-fail-under=100",
+    "--strict-markers",
+    "--strict-config",
+    "-ra",
+]
+filterwarnings = [
+    "error",
+]
+# A hang in async code must fail fast instead of stalling CI. Long runs pass --timeout=0.
+timeout = 30
