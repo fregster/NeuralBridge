@@ -35,6 +35,8 @@ class NeuralBridgeData:
     entity_context: EntityContextCache
     benchmarker: AgentBenchmarker
     preference_memory: PreferenceMemory
+    sw_version: str | None = None
+    """Integration version from the manifest, shown on the service device."""
 
 
 type NeuralBridgeConfigEntry = ConfigEntry[NeuralBridgeData]

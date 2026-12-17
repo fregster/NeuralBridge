@@ -1,0 +1,32 @@
+{
+  "entity": {
+    "sensor": {
+      "statistics": {
+        "default": "mdi:chart-bar"
+      },
+      "preferences": {
+        "default": "mdi:brain"
+      },
+      "agent": {
+        "default": "mdi:robot"
+      },
+      "router_agent": {
+        "default": "mdi:filter-outline"
+      }
+    }
+  },
+  "services": {
+    "clear_conversation": {
+      "service": "mdi:message-off-outline"
+    },
+    "run_benchmark": {
+      "service": "mdi:speedometer"
+    },
+    "clear_preferences": {
+      "service": "mdi:delete-sweep-outline"
+    },
+    "manage_preference": {
+      "service": "mdi:tune-variant"
+    }
+  }
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.neuralbridge import async_reload_entry, async_setup_entry, async_unload_entry
@@ -23,6 +24,9 @@ from custom_components.neuralbridge.statistics import AgentStatistics
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+
+# async_setup_entry reads the manifest version, which needs the custom integration.
+pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
 
 async def test_setup_entry(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -> None:

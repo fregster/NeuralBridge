@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.neuralbridge import async_setup_entry
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
     from tests.conftest import RuntimeDataFactory
 
 _SETUP_PATCH = "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups"
+
+# async_setup_entry reads the manifest version, which needs the custom integration.
+pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
 
 def test_merged_config_options_override_data() -> None:

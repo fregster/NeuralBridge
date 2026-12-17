@@ -109,9 +109,10 @@ def _make_ollama_agent(
 class TestNeuralBridgeStatsSensor:
     """Tests for NeuralBridgeStatsSensor entity."""
 
-    def test_attr_name(self, sensor: NeuralBridgeStatsSensor) -> None:
-        """Test sensor has the expected friendly name."""
-        assert sensor._attr_name == "NeuralBridge Statistics"
+    def test_translation_key(self, sensor: NeuralBridgeStatsSensor) -> None:
+        """Test the sensor is named through its translation key."""
+        assert sensor.has_entity_name
+        assert sensor.translation_key == "statistics"
 
     def test_unique_id(
         self,
@@ -156,10 +157,6 @@ class TestNeuralBridgeStatsSensor:
         """Test sensor does not poll — it uses push updates via dispatcher."""
         assert sensor._attr_should_poll is False
 
-    def test_icon(self, sensor: NeuralBridgeStatsSensor) -> None:
-        """Test sensor has the expected icon."""
-        assert sensor._attr_icon == "mdi:chart-bar"
-
     def test_state_class(self, sensor: NeuralBridgeStatsSensor) -> None:
         """Test sensor has TOTAL_INCREASING state class."""
         assert sensor._attr_state_class == SensorStateClass.TOTAL_INCREASING
@@ -181,7 +178,7 @@ class TestNeuralBridgeStatsSensor:
             return lambda: None  # unsub callback
 
         with patch(
-            "custom_components.neuralbridge.sensor.async_dispatcher_connect",
+            "custom_components.neuralbridge.entity.async_dispatcher_connect",
             side_effect=fake_connect,
         ):
             await sensor.async_added_to_hass()
@@ -194,11 +191,11 @@ class TestNeuralBridgeStatsSensor:
         mock_config_entry: MockConfigEntry,
         statistics: AgentStatistics,
     ) -> None:
-        """Test _handle_stats_update calls async_write_ha_state."""
+        """Test _handle_update calls async_write_ha_state."""
         sensor = NeuralBridgeStatsSensor(mock_config_entry, statistics)
         sensor.async_write_ha_state = MagicMock()  # type: ignore[assignment]
 
-        sensor._handle_stats_update()
+        sensor._handle_update()
 
         sensor.async_write_ha_state.assert_called_once()
 
@@ -269,10 +266,10 @@ class TestNeuralBridgeAgentSensor:
         statistics: AgentStatistics,
         circuit_breaker: CircuitBreaker,
     ) -> None:
-        """Test sensor name includes the agent name."""
+        """Test sensor name is the agent name, through a translation placeholder."""
         agent = _make_ollama_agent(name="Llama3")
         sensor = NeuralBridgeAgentSensor(mock_config_entry, agent, statistics, circuit_breaker)
-        assert sensor._attr_name == "NeuralBridge Llama3"
+        assert sensor.translation_placeholders == {"agent_name": "Llama3"}
 
     def test_unique_id(
         self,
@@ -291,10 +288,10 @@ class TestNeuralBridgeAgentSensor:
         statistics: AgentStatistics,
         circuit_breaker: CircuitBreaker,
     ) -> None:
-        """Test icon is filter-outline for router agents (priority=0)."""
+        """Router agents (priority=0) use the router_agent translation key (icon)."""
         agent = _make_ollama_agent(priority=0)
         sensor = NeuralBridgeAgentSensor(mock_config_entry, agent, statistics, circuit_breaker)
-        assert sensor._attr_icon == "mdi:filter-outline"
+        assert sensor.translation_key == "router_agent"
 
     def test_icon_processor(
         self,
@@ -302,10 +299,10 @@ class TestNeuralBridgeAgentSensor:
         statistics: AgentStatistics,
         circuit_breaker: CircuitBreaker,
     ) -> None:
-        """Test icon is robot for processing agents (priority>0)."""
+        """Processing agents (priority>0) use the agent translation key (icon)."""
         agent = _make_ollama_agent(priority=50)
         sensor = NeuralBridgeAgentSensor(mock_config_entry, agent, statistics, circuit_breaker)
-        assert sensor._attr_icon == "mdi:robot"
+        assert sensor.translation_key == "agent"
 
     def test_state_class(
         self,
@@ -540,7 +537,7 @@ class TestNeuralBridgeAgentSensor:
             return lambda: None
 
         with patch(
-            "custom_components.neuralbridge.sensor.async_dispatcher_connect",
+            "custom_components.neuralbridge.entity.async_dispatcher_connect",
             side_effect=fake_connect,
         ):
             await sensor.async_added_to_hass()
@@ -554,12 +551,12 @@ class TestNeuralBridgeAgentSensor:
         statistics: AgentStatistics,
         circuit_breaker: CircuitBreaker,
     ) -> None:
-        """Test _handle_stats_update calls async_write_ha_state."""
+        """Test _handle_update calls async_write_ha_state."""
         agent = _make_ollama_agent()
         sensor = NeuralBridgeAgentSensor(mock_config_entry, agent, statistics, circuit_breaker)
         sensor.async_write_ha_state = MagicMock()  # type: ignore[assignment]
 
-        sensor._handle_stats_update()
+        sensor._handle_update()
 
         sensor.async_write_ha_state.assert_called_once()
 

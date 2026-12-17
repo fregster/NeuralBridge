@@ -504,5 +504,21 @@
     "preference_store_failed": {
       "message": "The preference store could not be updated."
     }
+  },
+  "entity": {
+    "sensor": {
+      "statistics": {
+        "name": "Statistics"
+      },
+      "preferences": {
+        "name": "Preferences"
+      },
+      "agent": {
+        "name": "{agent_name}"
+      },
+      "router_agent": {
+        "name": "{agent_name}"
+      }
+    }
   }
 }

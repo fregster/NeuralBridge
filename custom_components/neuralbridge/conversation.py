@@ -31,6 +31,7 @@ from .const import (
     DEFAULT_RESPONSE_CACHE_TTL,
     DEFAULT_SEMANTIC_CACHE_TTL,
 )
+from .entity import NeuralBridgeEntity
 from .entity_context import EntityContextCache
 from .guard_rail import GuardRailCache, GuardRailChecker, HighStakesCache
 from .languages_loader import get_string
@@ -156,15 +157,15 @@ async def async_setup_entry(
     async_add_entities([agent])
 
 
-class NeuralBridgeAgent(ConversationEntity):
+class NeuralBridgeAgent(NeuralBridgeEntity, ConversationEntity):
     """NeuralBridge conversation agent with priority-based routing."""
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
         """Initialize the agent."""
+        super().__init__(config_entry)
         self.hass = hass
-        self._config_entry = config_entry
-        self._attr_name = "NeuralBridge"
-        self._attr_unique_id = config_entry.entry_id
+        # The device's main entity: it takes the device name ("NeuralBridge").
+        self._attr_name = None
         self._ollama_clients: dict[str, OllamaClient] = {}
         self._web_search_clients: dict[str, WebSearchClient] = {}
         self._guard_rail_checker: GuardRailChecker | None = None

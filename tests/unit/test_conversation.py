@@ -200,10 +200,11 @@ def _entry_with_guard_rails(*agents: dict[str, Any]) -> MockConfigEntry:
 
 
 def test_agent_initialization(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -> None:
-    """NeuralBridgeAgent stores name and unique_id from the config entry."""
+    """NeuralBridgeAgent is the device's main entity, keyed by the config entry."""
     agent = NeuralBridgeAgent(hass, mock_config_entry)
 
-    assert agent._attr_name == "NeuralBridge"
+    assert agent.has_entity_name
+    assert agent._attr_name is None
     assert agent._attr_unique_id == mock_config_entry.entry_id
 
 

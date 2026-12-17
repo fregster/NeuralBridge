@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import Platform
 from homeassistant.helpers import config_validation as cv
+from homeassistant.loader import async_get_integration
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -107,6 +108,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry)
     preference_memory = PreferenceMemory(hass, entry.entry_id, max_entries=max_entries)
     await preference_memory.async_load()
 
+    integration = await async_get_integration(hass, DOMAIN)
     entry.runtime_data = NeuralBridgeData(
         statistics=statistics,
         response_cache=response_cache,
@@ -115,6 +117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry)
         entity_context=entity_context,
         benchmarker=benchmarker,
         preference_memory=preference_memory,
+        sw_version=str(integration.version) if integration.version else None,
     )
 
     # Schedule benchmark runs for all configured agents. Each run is a background
