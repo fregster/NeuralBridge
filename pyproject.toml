@@ -207,7 +207,7 @@ exclude = []
 # number when it shrinks, and delete the entry once the file is within budget. Never add
 # a file here: split it instead. P6.4 empties this list.
 [tool.module-size.baseline]
-"custom_components/neuralbridge/agent_backend.py" = 501
+"custom_components/neuralbridge/agent_backend.py" = 499
 "custom_components/neuralbridge/agent_benchmark.py" = 545
 "custom_components/neuralbridge/benchmark_models.py" = 320
 "custom_components/neuralbridge/benchmark_probe_runner.py" = 454
