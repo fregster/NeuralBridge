@@ -1,0 +1,23 @@
+# OSV-Scanner configuration for .github/workflows/dependency-audit.yml.
+#
+# uv.lock only holds development dependencies: the integration itself ships to users with
+# no locked packages (manifest.json requirements are installed by Home Assistant). These
+# packages come in solely through the pinned Home Assistant test harness
+# (pytest-homeassistant-custom-component → homeassistant) and are never shipped by us.
+# Their advisories are fixed by bumping the harness pin, which is done deliberately
+# (docs/RELEASING.md). Review these overrides at every harness bump; they expire so they
+# cannot be forgotten.
+
+[[PackageOverrides]]
+name = "pillow"
+ecosystem = "PyPI"
+ignore = true
+effectiveUntil = 2027-03-31T00:00:00Z
+reason = "Test-only: pulled in by the pinned homeassistant test harness, not shipped."
+
+[[PackageOverrides]]
+name = "orjson"
+ecosystem = "PyPI"
+ignore = true
+effectiveUntil = 2027-03-31T00:00:00Z
+reason = "Test-only: pulled in by the pinned homeassistant test harness, not shipped."
