@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from homeassistant.components.conversation import ConversationInput, ConversationResult
 from homeassistant.components.conversation.const import DOMAIN as CONVERSATION_DOMAIN
 from homeassistant.helpers import intent
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     AGENT_TYPE_INTEGRATED,
@@ -349,7 +350,9 @@ class LLMAgentProxy:
         )
 
         if agent_id not in self._ollama_clients:
-            self._ollama_clients[agent_id] = OllamaClient(ollama_url, ollama_model, timeout)
+            self._ollama_clients[agent_id] = OllamaClient(
+                async_get_clientsession(self._hass), ollama_url, ollama_model, timeout
+            )
 
         client: OllamaClient = self._ollama_clients[agent_id]
 

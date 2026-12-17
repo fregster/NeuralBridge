@@ -14,6 +14,8 @@ import statistics
 import time
 from typing import TYPE_CHECKING, Any, cast
 
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
 from .benchmark_models import BenchmarkProfile, BenchmarkStatus, ProbeResult, _evaluate_probe
 from .benchmark_probes import BENCHMARK_PROBES, BenchmarkProbe
 from .const import CONF_OLLAMA_MODEL, CONF_OLLAMA_URL, CONF_TIMEOUT, DEFAULT_TIMEOUT
@@ -82,7 +84,9 @@ class BenchmarkProbeRunner:
         if not ollama_url or not ollama_model:
             return None
         if agent_id not in self._ollama_clients:
-            self._ollama_clients[agent_id] = OllamaClient(ollama_url, ollama_model, timeout)
+            self._ollama_clients[agent_id] = OllamaClient(
+                async_get_clientsession(self._hass), ollama_url, ollama_model, timeout
+            )
         return self._ollama_clients[agent_id]
 
     async def _pre_flight_contention_check(

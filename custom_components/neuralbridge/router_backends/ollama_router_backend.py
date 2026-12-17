@@ -7,7 +7,9 @@ Sends classification prompts to an Ollama server using
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from ..const import (
     CONF_AGENT_NAME,
@@ -17,6 +19,9 @@ from ..const import (
     DEFAULT_ROUTER_TIMEOUT,
 )
 from ..ollama_client import OllamaClient
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,15 +35,22 @@ class OllamaRouterBackend:
     Responsibility: Send *prompt* to an Ollama model and return raw text.
     """
 
-    def __init__(self, shared_clients: dict[str, OllamaClient] | None = None) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        shared_clients: dict[str, OllamaClient] | None = None,
+    ) -> None:
         """Initialise with an optional shared Ollama client cache.
 
         Args:
+            hass:           Home Assistant instance; new clients use its shared
+                            aiohttp session (``async_get_clientsession``).
             shared_clients: An existing dict to use as the client cache.  When
                             provided the backend and caller share the same object
                             so mutations are visible to both sides.  When omitted
                             an empty private dict is created.
         """
+        self._hass = hass
         self._ollama_clients: dict[str, OllamaClient] = (
             shared_clients if shared_clients is not None else {}
         )
@@ -69,7 +81,9 @@ class OllamaRouterBackend:
             return None
 
         if agent_id not in self._ollama_clients:
-            self._ollama_clients[agent_id] = OllamaClient(ollama_url, ollama_model, timeout)
+            self._ollama_clients[agent_id] = OllamaClient(
+                async_get_clientsession(self._hass), ollama_url, ollama_model, timeout
+            )
 
         ollama_resp = await self._ollama_clients[agent_id].generate(prompt)
         return ollama_resp.content if ollama_resp is not None else None

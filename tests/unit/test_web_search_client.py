@@ -51,22 +51,18 @@ def _make_brave_response(
     return mock
 
 
+# Stand-in for Home Assistant's shared session in tests that never reach HTTP.
+_SESSION = MagicMock(spec=aiohttp.ClientSession)
+
+
 def _make_session_cm(mock_response: AsyncMock) -> MagicMock:
     """Return a mock aiohttp session whose ``.get()`` yields *mock_response*.
 
-    After P3, providers hold a persistent ``_session`` rather than wrapping the
-    whole call in ``async with aiohttp.ClientSession()``.  The helper now returns
-    the **session object** directly (not an outer async CM), and ``session.closed``
-    is set to ``False`` so ``_get_session`` re-uses the existing instance.
+    Providers receive Home Assistant's shared session through their constructor,
+    so tests inject this mock directly::
 
-    Usage in tests::
-
-        session_cm = _make_session_cm(mock_response)
-        with patch(
-            "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-            return_value=session_cm,
-        ):
-            ...
+        session = _make_session_cm(mock_response)
+        provider = BraveSearchProvider(session, api_key="tok")
     """
     get_cm = AsyncMock()
     get_cm.__aenter__ = AsyncMock(return_value=mock_response)
@@ -106,14 +102,14 @@ def test_search_provider_map_contains_brave() -> None:
 
 def test_brave_provider_stores_api_key_and_timeout() -> None:
     """BraveSearchProvider stores api_key and timeout (api_key is not exposed via repr)."""
-    provider = BraveSearchProvider(api_key="secret-key", timeout=20)
+    provider = BraveSearchProvider(_SESSION, api_key="secret-key", timeout=20)
     assert provider._api_key == "secret-key"
     assert provider._timeout == 20
 
 
 def test_brave_provider_api_key_not_in_repr() -> None:
     """API key must not appear in repr output (security)."""
-    provider = BraveSearchProvider(api_key="super-secret")
+    provider = BraveSearchProvider(_SESSION, api_key="super-secret")
     assert "super-secret" not in repr(provider)
 
 
@@ -128,12 +124,8 @@ async def test_brave_search_success_returns_results() -> None:
     mock_response = _make_brave_response(200, data)
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveSearchProvider(api_key="tok", timeout=5)
-        results = await provider.search("test query", count=2)
+    provider = BraveSearchProvider(session_cm, api_key="tok", timeout=5)
+    results = await provider.search("test query", count=2)
 
     assert len(results) == 2
     assert results[0].title == "Title 0"
@@ -147,12 +139,8 @@ async def test_brave_search_with_count_clamp_min() -> None:
     mock_response = _make_brave_response(200, data)
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveSearchProvider(api_key="tok", timeout=5)
-        results = await provider.search("q", count=0)
+    provider = BraveSearchProvider(session_cm, api_key="tok", timeout=5)
+    results = await provider.search("q", count=0)
 
     assert len(results) == 1
 
@@ -163,13 +151,9 @@ async def test_brave_search_with_count_clamp_max() -> None:
     mock_response = _make_brave_response(200, data)
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveSearchProvider(api_key="tok", timeout=5)
-        # count=99 clamped to 20 before the API call
-        results = await provider.search("q", count=99)
+    provider = BraveSearchProvider(session_cm, api_key="tok", timeout=5)
+    # count=99 clamped to 20 before the API call
+    results = await provider.search("q", count=99)
 
     # We still get 3 back (the mock only has 3)
     assert len(results) == 3
@@ -185,14 +169,8 @@ async def test_brave_search_non_200_returns_empty(caplog: pytest.LogCaptureFixtu
     mock_response = _make_brave_response(status=429, json_data={})
     session_cm = _make_session_cm(mock_response)
 
-    with (
-        patch(
-            "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-            return_value=session_cm,
-        ),
-        caplog.at_level(logging.WARNING),
-    ):
-        provider = BraveSearchProvider(api_key="tok", timeout=5)
+    with caplog.at_level(logging.WARNING):
+        provider = BraveSearchProvider(session_cm, api_key="tok", timeout=5)
         results = await provider.search("q")
 
     assert results == []
@@ -216,14 +194,8 @@ async def test_brave_search_client_error_returns_empty(
     session.close = AsyncMock()
     session.get = MagicMock(return_value=get_cm)
 
-    with (
-        patch(
-            "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-            return_value=session,
-        ),
-        caplog.at_level(logging.ERROR),
-    ):
-        provider = BraveSearchProvider(api_key="tok", timeout=5)
+    with caplog.at_level(logging.ERROR):
+        provider = BraveSearchProvider(session, api_key="tok", timeout=5)
         results = await provider.search("q")
 
     assert results == []
@@ -242,14 +214,8 @@ async def test_brave_search_unexpected_exception_returns_empty(
     session.close = AsyncMock()
     session.get = MagicMock(return_value=get_cm)
 
-    with (
-        patch(
-            "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-            return_value=session,
-        ),
-        caplog.at_level(logging.ERROR),
-    ):
-        provider = BraveSearchProvider(api_key="tok", timeout=5)
+    with caplog.at_level(logging.ERROR):
+        provider = BraveSearchProvider(session, api_key="tok", timeout=5)
         results = await provider.search("q")
 
     assert results == []
@@ -266,14 +232,8 @@ async def test_brave_search_api_key_never_logged(caplog: pytest.LogCaptureFixtur
     mock_response = _make_brave_response(status=401, json_data={})
     session_cm = _make_session_cm(mock_response)
 
-    with (
-        patch(
-            "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-            return_value=session_cm,
-        ),
-        caplog.at_level(logging.DEBUG),
-    ):
-        provider = BraveSearchProvider(api_key=secret, timeout=5)
+    with caplog.at_level(logging.DEBUG):
+        provider = BraveSearchProvider(session_cm, api_key=secret, timeout=5)
         await provider.search("q")
 
     for record in caplog.records:
@@ -281,72 +241,40 @@ async def test_brave_search_api_key_never_logged(caplog: pytest.LogCaptureFixtur
 
 
 # ---------------------------------------------------------------------------
-# BraveSearchProvider — session lifecycle (P3)
+# BraveSearchProvider — injected shared session
 # ---------------------------------------------------------------------------
 
 
 async def test_brave_search_session_reused_across_calls() -> None:
-    """A single ClientSession is created and reused for two consecutive searches."""
-    data = _web_response(1)
-    mock_response = _make_brave_response(200, data)
+    """The injected session is reused for consecutive searches and never closed."""
+    mock_response = _make_brave_response(200, _web_response(1))
     session_mock = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-        return_value=session_mock,
-    ) as session_cls:
-        provider = BraveSearchProvider(api_key="tok")
-        await provider.search("first query")
-        await provider.search("second query")
+    provider = BraveSearchProvider(session_mock, api_key="tok")
+    await provider.search("first query")
+    await provider.search("second query")
 
-    # ClientSession constructor called only once
-    assert session_cls.call_count == 1
+    assert session_mock.get.call_count == 2
+    session_mock.close.assert_not_called()
+    assert provider._session is session_mock
 
 
-async def test_brave_search_close_closes_session_and_clears_ref() -> None:
-    """close() closes the session and sets _session to None."""
-    data = _web_response(1)
-    mock_response = _make_brave_response(200, data)
+async def test_brave_search_sends_user_agent_header() -> None:
+    """User-Agent is sent per request because the shared session has HA's default."""
+    mock_response = _make_brave_response(200, _web_response(1))
     session_mock = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-        return_value=session_mock,
-    ):
-        provider = BraveSearchProvider(api_key="tok")
-        await provider.search("query")  # creates session
-        assert provider._session is not None
+    provider = BraveSearchProvider(session_mock, api_key="tok")
+    await provider.search("query")
 
-        await provider.close()
-
-    assert provider._session is None
-    session_mock.close.assert_awaited_once()
+    headers = session_mock.get.call_args.kwargs["headers"]
+    assert headers["User-Agent"] == "NeuralBridge/1.0"
+    assert isinstance(session_mock.get.call_args.kwargs["timeout"], aiohttp.ClientTimeout)
 
 
-async def test_brave_search_session_recreated_after_close() -> None:
-    """After close(), the next search call recreates the session."""
-    data = _web_response(1)
-    mock_response = _make_brave_response(200, data)
-    session_mock1 = _make_session_cm(mock_response)
-    session_mock2 = _make_session_cm(mock_response)
-
-    with patch(
-        "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-        side_effect=[session_mock1, session_mock2],
-    ) as session_cls:
-        provider = BraveSearchProvider(api_key="tok")
-        await provider.search("first")  # uses session_mock1
-        await provider.close()
-        await provider.search("second")  # recreates → session_mock2
-
-    assert session_cls.call_count == 2
-
-
-async def test_brave_search_close_is_noop_when_no_session() -> None:
-    """close() on a fresh provider (no session yet) does not raise."""
-    provider = BraveSearchProvider(api_key="tok")
-    assert provider._session is None
-    await provider.close()  # should not raise
+def test_brave_search_has_no_close_method() -> None:
+    """The provider does not own the shared session, so it exposes no close()."""
+    assert not hasattr(BraveSearchProvider(_SESSION, api_key="tok"), "close")
 
 
 # ---------------------------------------------------------------------------
@@ -594,7 +522,7 @@ def test_web_search_client_init_brave() -> None:
         CONF_SEARCH_MAX_SNIPPET_LEN: 150,
         "timeout": 10,
     }
-    client = WebSearchClient(config)
+    client = WebSearchClient(_SESSION, config)
     assert isinstance(client._provider, BraveSearchProvider)
     assert client._result_count == 3
     assert client._max_snippet_len == 150
@@ -612,7 +540,7 @@ def test_web_search_client_init_unknown_provider_falls_back_to_brave(
         "timeout": DEFAULT_SEARCH_TIMEOUT,
     }
     with caplog.at_level(logging.WARNING):
-        client = WebSearchClient(config)
+        client = WebSearchClient(_SESSION, config)
 
     assert isinstance(client._provider, BraveSearchProvider)
     assert "nonexistent_provider" in caplog.text
@@ -620,7 +548,7 @@ def test_web_search_client_init_unknown_provider_falls_back_to_brave(
 
 def test_web_search_client_defaults_applied_when_keys_absent() -> None:
     """Missing config keys fall back to module-level defaults."""
-    client = WebSearchClient({CONF_SEARCH_API_KEY: "key"})
+    client = WebSearchClient(_SESSION, {CONF_SEARCH_API_KEY: "key"})
     assert client._result_count == DEFAULT_SEARCH_RESULT_COUNT
     assert client._max_snippet_len == DEFAULT_SEARCH_MAX_SNIPPET_LEN
 
@@ -643,7 +571,7 @@ async def test_web_search_client_search_and_summarise_success() -> None:
         SearchResult(title="Prime Minister", url="https://gov.uk", snippet="The PM is ..."),
         SearchResult(title="Wiki", url="https://en.wikipedia.org", snippet="Background info"),
     ]
-    client = WebSearchClient(config)
+    client = WebSearchClient(_SESSION, config)
     with patch.object(
         client._provider, "search", new_callable=AsyncMock, return_value=mock_results
     ):
@@ -665,7 +593,7 @@ async def test_web_search_client_no_results_returns_none(
         CONF_SEARCH_MAX_SNIPPET_LEN: 200,
         "timeout": 5,
     }
-    client = WebSearchClient(config)
+    client = WebSearchClient(_SESSION, config)
     with (
         patch.object(client._provider, "search", new_callable=AsyncMock, return_value=[]),
         caplog.at_level(logging.WARNING),
@@ -678,33 +606,32 @@ async def test_web_search_client_no_results_returns_none(
 
 
 # ---------------------------------------------------------------------------
-# WebSearchClient — close() session lifecycle (P3)
+# WebSearchClient — injected shared session
 # ---------------------------------------------------------------------------
 
 
-async def test_web_search_client_close_delegates_to_provider() -> None:
-    """WebSearchClient.close() calls close() on the underlying provider."""
-    config: dict[str, Any] = {
-        CONF_SEARCH_PROVIDER: SEARCH_PROVIDER_BRAVE,
-        CONF_SEARCH_API_KEY: "key",
-    }
-    client = WebSearchClient(config)
-    client._provider.close = AsyncMock()  # type: ignore[attr-defined]
-    await client.close()
-    client._provider.close.assert_awaited_once()  # type: ignore[attr-defined]
-
-
-async def test_web_search_client_close_safe_when_provider_has_no_close() -> None:
-    """WebSearchClient.close() is a no-op when the provider has no close method."""
-    config: dict[str, Any] = {
-        CONF_SEARCH_PROVIDER: SEARCH_PROVIDER_BRAVE,
-        CONF_SEARCH_API_KEY: "key",
-    }
-    client = WebSearchClient(config)
-    # Replace the provider with a protocol-only object that has no close method
-    bare_provider = MagicMock(spec=[])  # spec=[] means no attributes
-    client._provider = bare_provider
-    await client.close()  # should not raise
+@pytest.mark.parametrize(
+    ("provider_key", "attr"),
+    [
+        (SEARCH_PROVIDER_BRAVE, None),
+        (SEARCH_PROVIDER_BRAVE_ANSWERS, None),
+        (SEARCH_PROVIDER_BRAVE_COMBINED, "_answers"),
+        (SEARCH_PROVIDER_BRAVE_COMBINED, "_search"),
+    ],
+)
+def test_web_search_client_passes_session_to_provider(provider_key: str, attr: str | None) -> None:
+    """WebSearchClient hands the injected session to whichever provider it builds."""
+    client = WebSearchClient(
+        _SESSION,
+        {
+            CONF_SEARCH_PROVIDER: provider_key,
+            CONF_SEARCH_API_KEY: "key",
+            CONF_SEARCH_ANSWERS_API_KEY: "akey",
+        },
+    )
+    provider: Any = client._provider if attr is None else getattr(client._provider, attr)
+    assert provider._session is _SESSION
+    assert not hasattr(client, "close")
 
 
 # ---------------------------------------------------------------------------
@@ -749,14 +676,14 @@ def test_search_provider_map_does_not_contain_brave_combined() -> None:
 
 def test_brave_answers_provider_stores_api_key_and_timeout() -> None:
     """BraveAnswersProvider stores api_key and timeout."""
-    provider = BraveAnswersProvider(api_key="answers-key", timeout=12)
+    provider = BraveAnswersProvider(_SESSION, api_key="answers-key", timeout=12)
     assert provider._api_key == "answers-key"
     assert provider._timeout == 12
 
 
 def test_brave_answers_provider_api_key_not_in_repr() -> None:
     """Answers API key must not appear in repr output (security)."""
-    provider = BraveAnswersProvider(api_key="super-secret-answers")
+    provider = BraveAnswersProvider(_SESSION, api_key="super-secret-answers")
     assert "super-secret-answers" not in repr(provider)
 
 
@@ -782,12 +709,8 @@ async def test_brave_answers_search_openai_style_response() -> None:
     mock_response = _make_answers_response(200, data)
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveAnswersProvider(api_key="tok", timeout=5)
-        results = await provider.search("What is the answer?")
+    provider = BraveAnswersProvider(session_cm, api_key="tok", timeout=5)
+    results = await provider.search("What is the answer?")
 
     assert len(results) == 1
     assert results[0].snippet == "The answer is 42."
@@ -801,12 +724,8 @@ async def test_brave_answers_search_brave_native_dict_response() -> None:
     mock_response = _make_answers_response(200, data)
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveAnswersProvider(api_key="tok", timeout=5)
-        results = await provider.search("What is the weather in Tokyo?")
+    provider = BraveAnswersProvider(session_cm, api_key="tok", timeout=5)
+    results = await provider.search("What is the weather in Tokyo?")
 
     assert len(results) == 1
     assert results[0].snippet == "It is raining in Tokyo."
@@ -818,12 +737,8 @@ async def test_brave_answers_search_top_level_string_response() -> None:
     mock_response = _make_answers_response(200, data)
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveAnswersProvider(api_key="tok", timeout=5)
-        results = await provider.search("What is the capital of France?")
+    provider = BraveAnswersProvider(session_cm, api_key="tok", timeout=5)
+    results = await provider.search("What is the capital of France?")
 
     assert len(results) == 1
     assert results[0].snippet == "The capital is Paris."
@@ -834,12 +749,8 @@ async def test_brave_answers_search_no_answer_returns_empty() -> None:
     mock_response = _make_answers_response(200, {"type": "answer", "web": {}})
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveAnswersProvider(api_key="tok", timeout=5)
-        results = await provider.search("unknowable query")
+    provider = BraveAnswersProvider(session_cm, api_key="tok", timeout=5)
+    results = await provider.search("unknowable query")
 
     assert results == []
 
@@ -850,12 +761,8 @@ async def test_brave_answers_search_count_param_is_accepted() -> None:
     mock_response = _make_answers_response(200, data)
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveAnswersProvider(api_key="tok", timeout=5)
-        results = await provider.search("q", 10)  # positional; _count is intentionally unused
+    provider = BraveAnswersProvider(session_cm, api_key="tok", timeout=5)
+    results = await provider.search("q", 10)  # positional; _count is intentionally unused
 
     assert len(results) == 1
 
@@ -872,14 +779,8 @@ async def test_brave_answers_search_non_200_returns_empty(
     mock_response = _make_answers_response(status=429)
     session_cm = _make_session_cm(mock_response)
 
-    with (
-        patch(
-            "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-            return_value=session_cm,
-        ),
-        caplog.at_level(logging.WARNING),
-    ):
-        provider = BraveAnswersProvider(api_key="tok", timeout=5)
+    with caplog.at_level(logging.WARNING):
+        provider = BraveAnswersProvider(session_cm, api_key="tok", timeout=5)
         results = await provider.search("q")
 
     assert results == []
@@ -898,14 +799,8 @@ async def test_brave_answers_search_client_error_returns_empty(
     session.close = AsyncMock()
     session.get = MagicMock(return_value=get_cm)
 
-    with (
-        patch(
-            "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-            return_value=session,
-        ),
-        caplog.at_level(logging.ERROR),
-    ):
-        provider = BraveAnswersProvider(api_key="tok", timeout=5)
+    with caplog.at_level(logging.ERROR):
+        provider = BraveAnswersProvider(session, api_key="tok", timeout=5)
         results = await provider.search("q")
 
     assert results == []
@@ -924,14 +819,8 @@ async def test_brave_answers_search_unexpected_exception_returns_empty(
     session.close = AsyncMock()
     session.get = MagicMock(return_value=get_cm)
 
-    with (
-        patch(
-            "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-            return_value=session,
-        ),
-        caplog.at_level(logging.ERROR),
-    ):
-        provider = BraveAnswersProvider(api_key="tok", timeout=5)
+    with caplog.at_level(logging.ERROR):
+        provider = BraveAnswersProvider(session, api_key="tok", timeout=5)
         results = await provider.search("q")
 
     assert results == []
@@ -945,14 +834,8 @@ async def test_brave_answers_search_api_key_never_logged(
     mock_response = _make_answers_response(status=401)
     session_cm = _make_session_cm(mock_response)
 
-    with (
-        patch(
-            "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-            return_value=session_cm,
-        ),
-        caplog.at_level(logging.DEBUG),
-    ):
-        provider = BraveAnswersProvider(api_key=secret, timeout=5)
+    with caplog.at_level(logging.DEBUG):
+        provider = BraveAnswersProvider(session_cm, api_key=secret, timeout=5)
         await provider.search("q")
 
     for record in caplog.records:
@@ -960,68 +843,40 @@ async def test_brave_answers_search_api_key_never_logged(
 
 
 # ---------------------------------------------------------------------------
-# BraveAnswersProvider — session lifecycle (P3)
+# BraveAnswersProvider — injected shared session
 # ---------------------------------------------------------------------------
 
 
 async def test_brave_answers_session_reused_across_calls() -> None:
-    """A single ClientSession is created and reused for two consecutive searches."""
+    """The injected session is reused for consecutive searches and never closed."""
     mock_response = _make_answers_response(200, {"answer": {"text": "42"}})
     session_mock = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-        return_value=session_mock,
-    ) as session_cls:
-        provider = BraveAnswersProvider(api_key="tok")
-        await provider.search("first question")
-        await provider.search("second question")
+    provider = BraveAnswersProvider(session_mock, api_key="tok")
+    await provider.search("first query")
+    await provider.search("second query")
 
-    assert session_cls.call_count == 1
+    assert session_mock.get.call_count == 2
+    session_mock.close.assert_not_called()
+    assert provider._session is session_mock
 
 
-async def test_brave_answers_close_closes_session_and_clears_ref() -> None:
-    """close() closes the session and sets _session to None."""
-    mock_response = _make_answers_response(200, {"answer": {"text": "yes"}})
+async def test_brave_answers_sends_user_agent_header() -> None:
+    """User-Agent is sent per request because the shared session has HA's default."""
+    mock_response = _make_answers_response(200, {"answer": {"text": "42"}})
     session_mock = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-        return_value=session_mock,
-    ):
-        provider = BraveAnswersProvider(api_key="tok")
-        await provider.search("question")
-        assert provider._session is not None
+    provider = BraveAnswersProvider(session_mock, api_key="tok")
+    await provider.search("query")
 
-        await provider.close()
-
-    assert provider._session is None
-    session_mock.close.assert_awaited_once()
+    headers = session_mock.get.call_args.kwargs["headers"]
+    assert headers["User-Agent"] == "NeuralBridge/1.0"
+    assert isinstance(session_mock.get.call_args.kwargs["timeout"], aiohttp.ClientTimeout)
 
 
-async def test_brave_answers_session_recreated_after_close() -> None:
-    """After close(), the next search recreates the session."""
-    mock_response = _make_answers_response(200, {"answer": {"text": "yes"}})
-    session_mock1 = _make_session_cm(mock_response)
-    session_mock2 = _make_session_cm(mock_response)
-
-    with patch(
-        "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-        side_effect=[session_mock1, session_mock2],
-    ) as session_cls:
-        provider = BraveAnswersProvider(api_key="tok")
-        await provider.search("first")
-        await provider.close()
-        await provider.search("second")
-
-    assert session_cls.call_count == 2
-
-
-async def test_brave_answers_close_is_noop_when_no_session() -> None:
-    """close() on a fresh provider does not raise."""
-    provider = BraveAnswersProvider(api_key="tok")
-    assert provider._session is None
-    await provider.close()
+def test_brave_answers_has_no_close_method() -> None:
+    """The provider does not own the shared session, so it exposes no close()."""
+    assert not hasattr(BraveAnswersProvider(_SESSION, api_key="tok"), "close")
 
 
 # ---------------------------------------------------------------------------
@@ -1112,7 +967,7 @@ async def test_brave_combined_provider_fast_path_returns_answer() -> None:
     search_provider.search = AsyncMock(return_value=[])
 
     provider = BraveAnswersCombinedProvider(
-        answers_api_key="a-key", search_api_key="s-key", timeout=5
+        _SESSION, answers_api_key="a-key", search_api_key="s-key", timeout=5
     )
     provider._answers = answers_provider
     provider._search = search_provider
@@ -1134,7 +989,7 @@ async def test_brave_combined_provider_fallback_to_search() -> None:
     search_provider.search = AsyncMock(return_value=search_results)
 
     provider = BraveAnswersCombinedProvider(
-        answers_api_key="a-key", search_api_key="s-key", timeout=5
+        _SESSION, answers_api_key="a-key", search_api_key="s-key", timeout=5
     )
     provider._answers = answers_provider
     provider._search = search_provider
@@ -1154,7 +1009,7 @@ async def test_brave_combined_provider_both_fail_returns_empty() -> None:
     search_provider.search = AsyncMock(return_value=[])
 
     provider = BraveAnswersCombinedProvider(
-        answers_api_key="a-key", search_api_key="s-key", timeout=5
+        _SESSION, answers_api_key="a-key", search_api_key="s-key", timeout=5
     )
     provider._answers = answers_provider
     provider._search = search_provider
@@ -1166,7 +1021,7 @@ async def test_brave_combined_provider_both_fail_returns_empty() -> None:
 def test_brave_combined_provider_creates_sub_providers() -> None:
     """BraveAnswersCombinedProvider creates both sub-providers on init."""
     provider = BraveAnswersCombinedProvider(
-        answers_api_key="ans-key", search_api_key="srch-key", timeout=8
+        _SESSION, answers_api_key="ans-key", search_api_key="srch-key", timeout=8
     )
     assert isinstance(provider._answers, BraveAnswersProvider)
     assert isinstance(provider._search, BraveSearchProvider)
@@ -1176,16 +1031,14 @@ def test_brave_combined_provider_creates_sub_providers() -> None:
     assert provider._search._timeout == 8
 
 
-async def test_brave_combined_provider_close_delegates_to_sub_providers() -> None:
-    """BraveAnswersCombinedProvider.close() delegates to both sub-providers."""
-    provider = BraveAnswersCombinedProvider(answers_api_key="ans-key", search_api_key="srch-key")
-    provider._answers.close = AsyncMock()  # type: ignore[method-assign]
-    provider._search.close = AsyncMock()  # type: ignore[method-assign]
-
-    await provider.close()
-
-    provider._answers.close.assert_awaited_once()
-    provider._search.close.assert_awaited_once()
+def test_brave_combined_provider_shares_session_with_sub_providers() -> None:
+    """Both sub-providers receive the injected session; there is no close()."""
+    provider = BraveAnswersCombinedProvider(
+        _SESSION, answers_api_key="ans-key", search_api_key="srch-key"
+    )
+    assert provider._answers._session is _SESSION
+    assert provider._search._session is _SESSION
+    assert not hasattr(provider, "close")
 
 
 # ---------------------------------------------------------------------------
@@ -1203,7 +1056,7 @@ def test_web_search_client_init_brave_answers() -> None:
         CONF_SEARCH_MAX_SNIPPET_LEN: 200,
         "timeout": 10,
     }
-    client = WebSearchClient(config)
+    client = WebSearchClient(_SESSION, config)
     assert isinstance(client._provider, BraveAnswersProvider)
     assert client._provider._api_key == "answers-key"
 
@@ -1218,7 +1071,7 @@ def test_web_search_client_init_brave_combined() -> None:
         CONF_SEARCH_MAX_SNIPPET_LEN: 200,
         "timeout": 10,
     }
-    client = WebSearchClient(config)
+    client = WebSearchClient(_SESSION, config)
     assert isinstance(client._provider, BraveAnswersCombinedProvider)
 
 
@@ -1230,7 +1083,7 @@ def test_web_search_client_init_brave_combined_passes_both_keys() -> None:
         CONF_SEARCH_ANSWERS_API_KEY: "my-answers-key",
         "timeout": 5,
     }
-    client = WebSearchClient(config)
+    client = WebSearchClient(_SESSION, config)
     combined = client._provider
     assert isinstance(combined, BraveAnswersCombinedProvider)
     assert combined._answers._api_key == "my-answers-key"
@@ -1281,13 +1134,13 @@ def test_format_results_single_result_with_url_still_uses_preamble() -> None:
 
 def test_brave_search_default_max_concurrent_is_two() -> None:
     """BraveSearchProvider defaults to 2 concurrent requests."""
-    provider = BraveSearchProvider("test-key")
+    provider = BraveSearchProvider(_SESSION, "test-key")
     assert provider._semaphore._value == 2
 
 
 def test_brave_answers_default_max_concurrent_is_two() -> None:
     """BraveAnswersProvider defaults to 2 concurrent requests."""
-    provider = BraveAnswersProvider("test-key")
+    provider = BraveAnswersProvider(_SESSION, "test-key")
     assert provider._semaphore._value == 2
 
 
@@ -1298,22 +1151,18 @@ async def test_brave_search_respects_max_concurrent_semaphore() -> None:
     mock_response.json = AsyncMock(return_value=_web_response(1))
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_search.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveSearchProvider("test-key", max_concurrent=1)
-        assert provider._semaphore._value == 1
+    provider = BraveSearchProvider(session_cm, "test-key", max_concurrent=1)
+    assert provider._semaphore._value == 1
 
-        await provider._semaphore.acquire()
-        assert provider._semaphore._value == 0
+    await provider._semaphore.acquire()
+    assert provider._semaphore._value == 0
 
-        task = asyncio.create_task(provider.search("blocked"))
-        await asyncio.sleep(0)
-        assert not task.done()
+    task = asyncio.create_task(provider.search("blocked"))
+    await asyncio.sleep(0)
+    assert not task.done()
 
-        provider._semaphore.release()
-        results = await task
+    provider._semaphore.release()
+    results = await task
 
     assert isinstance(results, list)
 
@@ -1325,21 +1174,17 @@ async def test_brave_answers_respects_max_concurrent_semaphore() -> None:
     mock_response.json = AsyncMock(return_value={"results": [{"title": "A", "text": "ans"}]})
     session_cm = _make_session_cm(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.providers.brave_answers.aiohttp.ClientSession",
-        return_value=session_cm,
-    ):
-        provider = BraveAnswersProvider("test-key", max_concurrent=1)
-        assert provider._semaphore._value == 1
+    provider = BraveAnswersProvider(session_cm, "test-key", max_concurrent=1)
+    assert provider._semaphore._value == 1
 
-        await provider._semaphore.acquire()
-        assert provider._semaphore._value == 0
+    await provider._semaphore.acquire()
+    assert provider._semaphore._value == 0
 
-        task = asyncio.create_task(provider.search("blocked"))
-        await asyncio.sleep(0)
-        assert not task.done()
+    task = asyncio.create_task(provider.search("blocked"))
+    await asyncio.sleep(0)
+    assert not task.done()
 
-        provider._semaphore.release()
-        results = await task
+    provider._semaphore.release()
+    results = await task
 
     assert isinstance(results, list)
