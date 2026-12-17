@@ -1,6 +1,7 @@
 {
   "domain": "neuralbridge",
   "name": "NeuralBridge",
+  "categories": ["ai_voice"],
   "codeowners": ["@fregster"],
   "config_flow": true,
   "dependencies": ["conversation"],

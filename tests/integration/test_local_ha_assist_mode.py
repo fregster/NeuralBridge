@@ -26,14 +26,18 @@ async def test_non_action_response_falls_through_to_llm(
     add_fake_llms: Callable[..., Awaitable[Any]],
     setup_neuralbridge: Callable[..., Awaitable[Any]],
 ) -> None:
-    """A question the intent engine cannot match is answered by the next agent."""
+    """A question the intent engine cannot match is answered by the next agent.
+
+    Avoid trivia-style questions here: HA 2026.3's fuzzy matcher maps "what is the capital of
+    France" to the current-time intent.
+    """
     llms = await add_fake_llms("general_llm")
-    llms[LLM].reply = "Paris"
+    llms[LLM].reply = "Plants make food from light."
     await setup_neuralbridge([local_ha_agent(1, assist_mode=True), integrated_agent(LLM, 2)])
 
-    result = await converse(hass, "what is the capital of France")
+    result = await converse(hass, "explain photosynthesis to a child")
 
-    assert speech(result) == "Paris"
+    assert speech(result) == "Plants make food from light."
     assert len(llms[LLM].received) == 1
 
 

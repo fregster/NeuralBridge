@@ -177,6 +177,12 @@ addopts = [
 ]
 filterwarnings = [
     "error",
+    # Home Assistant core sets session.close in async_get_clientsession (helpers/aiohttp_client.py);
+    # aiohttp only warns about that in debug mode (PYTHONDEVMODE, the test-devmode CI job).
+    "ignore:Setting custom ClientSession.close attribute is discouraged:DeprecationWarning",
+    # False positive on Python 3.14: Hypothesis' register_random refcount heuristic misfires for the
+    # PRNG pytest-randomly registers, intermittently failing unrelated property tests.
+    "ignore:It looks like `register_random` was passed an object:hypothesis.errors.HypothesisWarning",
 ]
 markers = [
     "hypothesis: property-based tests (Hypothesis); profile chosen by HYPOTHESIS_PROFILE",
