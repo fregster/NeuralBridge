@@ -311,10 +311,10 @@ class PipelineExecutor:
                     preamble = self._agent._localized("responses", "reroute_web_search")
                 else:
                     preamble = self._agent._localized("responses", "reroute_agent")
-                if preamble:
-                    result = self._agent._create_result(
-                        preamble + response_text, user_input.conversation_id
-                    )
+                # Never empty: get_string falls back to en_gb, which has both keys.
+                result = self._agent._create_result(
+                    preamble + response_text, user_input.conversation_id
+                )
             return result
 
         _LOGGER.warning(MSG_ALL_AGENTS_FAILED)
