@@ -363,7 +363,7 @@ _LOGGER.info("API key: %s", api_key)  # NEVER log secrets!
 
 ```bash
 # Clone repository
-git clone https://github.com/pfrye/NeuralBridge.git
+git clone https://github.com/fregster/NeuralBridge.git
 cd NeuralBridge
 
 # Create virtual environment

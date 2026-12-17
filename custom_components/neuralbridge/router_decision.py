@@ -108,6 +108,7 @@ class RouterDecision:
         self,
         local_ha: bool,
         complexity: int,
+        *,
         web_search: bool = False,
         intent_hint: str | None = None,
         confidence: str = ROUTER_CONFIDENCE_HIGH,

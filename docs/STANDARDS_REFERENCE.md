@@ -1,6 +1,9 @@
-# NeuralBridge Project Context
+# NeuralBridge standards reference (long form)
 
-You are an expert Python developer specializing in **Home Assistant (HA) Core integrations**. You are helping build **NeuralBridge**, a priority-based AI routing service for Home Assistant's Assist pipeline.
+> **This is reference material.** [AGENTS.md](../AGENTS.md) is the authoritative rule set and wins
+> wherever this document disagrees. This file was `.github/.copilot-instructions.md` until
+> 2026-12-17; Copilot never loaded it because of the leading dot. Merging it with
+> `DEVELOPMENT_GUIDE.md` and `CODING_STANDARDS.md` is programme item P6.5.
 
 ## Project Vision
 
@@ -17,7 +20,7 @@ NeuralBridge is a flexible conversation agent that routes requests through multi
 >
 > The word "Ollama" is used in two completely separate contexts in this project.
 >
-> 2. **The HA Ollama integration** — configured under Settings → Devices & Services → Ollama
+> 1. **The HA Ollama integration** — configured under Settings → Devices & Services → Ollama
 >    inside Home Assistant.  This registers a **native HA conversation entity**.  NeuralBridge
 >    routes to it via HA's conversation service; it is an **`AGENT_TYPE_INTEGRATED`** agent —
 >    the user selects the entity in the config UI.  **This is how ~99% of HA users who run
@@ -30,9 +33,9 @@ NeuralBridge is a flexible conversation agent that routes requests through multi
 >    integration.
 >
 > **When a user says "Ollama agent", assume they mean the HA Ollama integration
-> (`LOCAL_HA`/`EXISTING`) unless they explicitly say "direct Ollama" or "NeuralBridge direct
+> (`AGENT_TYPE_INTEGRATED`) unless they explicitly say "direct Ollama" or "NeuralBridge direct
 > connection".  Do NOT default to developing or suggesting `AGENT_TYPE_OLLAMA` code paths
-> when `LOCAL_HA`/`EXISTING` is the correct answer.**
+> when `AGENT_TYPE_INTEGRATED` is the correct answer.**
 
 There are four agent types.  The distinction between transport mechanisms is critical:
 
@@ -93,8 +96,6 @@ NeuralBridge/
 │   ├── CODING_STANDARDS.md       # Coding standards quick reference
 │   ├── DEVELOPMENT_GUIDE.md      # Comprehensive development guide
 │   ├── CONFIGURATION_EXAMPLES.md # Configuration examples
-│   ├── IMPLEMENTATION_SUMMARY.md # Implementation summary
-│   ├── PROJECT_SETUP.md          # Project setup reference
 │   ├── STRUCTURE.md              # Directory structure reference
 │   ├── api/              # API documentation
 │   ├── architecture/     # Architecture diagrams and design docs
@@ -104,7 +105,8 @@ NeuralBridge/
 │   └── examples/         # Sample configurations
 ├── .gitignore            # Git ignore rules
 ├── .gitattributes        # Git attributes (if needed)
-├── CLAUDE.md             # Claude Code project instructions (MUST stay at root)
+├── AGENTS.md             # Agent rules, single source of truth (MUST stay at root)
+├── CLAUDE.md             # Imports AGENTS.md (MUST stay at root)
 ├── README.md             # Main project README (MUST stay at root)
 ├── LICENSE               # Project license
 ├── pyproject.toml        # Python project configuration
@@ -115,7 +117,7 @@ NeuralBridge/
 
 **Rules:**
 1. **NEVER** create new root-level directories (e.g., `planning/`, `scripts/`, `tools/`) without asking
-2. **NEVER** create new root-level `.md` files — `README.md` and `CLAUDE.md` are the ONLY markdown files permitted at the root
+2. **NEVER** create new root-level `.md` files — `README.md`, `AGENTS.md` and `CLAUDE.md` are the ONLY markdown files permitted at the root
 3. **ALWAYS** place documentation in `docs/` with appropriate subdirectories
 4. **ALWAYS** place tests in `tests/unit/` or `tests/integration/`
 5. **ALWAYS** place configuration examples in `config/examples/`
@@ -162,21 +164,16 @@ If a new feature introduces constants that do not cleanly fit any existing domai
 - Quick start guide → `docs/user-guide/quick-start.md`
 - Planning/design → `docs/planning/` (requirements, milestones, design decisions)
 - Development guides → `docs/` (e.g., `docs/DEVELOPMENT_GUIDE.md`, `docs/CODING_STANDARDS.md`)
-- Project summaries → `docs/` (e.g., `docs/IMPLEMENTATION_SUMMARY.md`, `docs/PROJECT_SETUP.md`)
 
 ## Technical Requirements
 
 ### Python Standards
 
-> **MANDATORY — DO NOT DEVIATE:**
-> This project targets **Home Assistant 2026.1 as the minimum supported release.**
-> HA 2026.1 requires Python 3.13+. **Python 3.13 is the only supported runtime.**
-> Using Python 3.12 (or any earlier version) will produce incorrect test results because the
-> installed `homeassistant` package has a different API surface (e.g. `ConversationInput` lacks
-> `satellite_id`). Every tool invocation MUST use the project venv — see the Toolchain section below.
+> **Versions:** see the *Quick start* section of [AGENTS.md](../AGENTS.md). In short, the test
+> venv is Python 3.13 with HA 2026.2.3, production runs HA 2026.12 on Python 3.14, and the
+> minimum version is open decision D1. The old rule "Python 3.13 is the only supported
+> runtime" stopped being true when HA dropped 3.13 in 2026.3.
 
-- **Python Version:** 3.13 (ONLY — 3.12 and earlier are explicitly forbidden)
-- **Minimum HA Version:** 2026.1
 - **Async First:** All I/O must be async (network, file, HA services)
 - **Type Hints:** Full PEP 484 type hints on all functions (required, not optional)
 - **Type Checking:** Code must pass `mypy --strict`

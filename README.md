@@ -4,8 +4,13 @@
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-blue.svg)](https://www.home-assistant.io/)
-[![License](https://img.shields.io/github/license/pfrye/NeuralBridge)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.0-green.svg)](https://github.com/pfrye/NeuralBridge/releases)
+[![License](https://img.shields.io/github/license/fregster/NeuralBridge)](LICENSE)
+[![CI](https://github.com/fregster/NeuralBridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fregster/NeuralBridge/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/fregster/NeuralBridge?include_prereleases)](https://github.com/fregster/NeuralBridge/releases)
+
+> **Status:** pre-release. No tagged release exists yet; install from the default branch through
+> HACS custom repositories (below). The first release and the HACS default listing are being
+> prepared; see [the release programme](docs/planning/platinum-programme.md).
 
 NeuralBridge turns Home Assistant's Assist pipeline into an intelligent, multi-agent routing system. Configure any number of AI agents — local, cloud, or self-hosted — and NeuralBridge automatically tries them in priority order, failing over gracefully when one is unavailable.
 
@@ -30,6 +35,8 @@ NeuralBridge turns Home Assistant's Assist pipeline into an intelligent, multi-a
 - [Example Setups](#example-setups)
 - [Ollama Setup](#ollama-setup)
 - [Troubleshooting](#troubleshooting)
+- [Actions](#actions)
+- [Removing NeuralBridge](#removing-neuralbridge)
 - [Development](#development)
 - [Contributing](#contributing)
 
@@ -330,11 +337,12 @@ Each agent exposes a statistics sensor in Home Assistant:
 
 ## Requirements
 
-- **Home Assistant** 2026.1 or newer
-- **Python** 3.11+ (provided by Home Assistant)
-- **aiohttp** 3.8.0+ (provided by Home Assistant)
-- **better-profanity** 0.7.0+ (installed automatically)
-- **Ollama** (optional — only required if using Ollama agents)
+- **Home Assistant** 2026.1 or newer. The automated tests run against 2026.2; on newer versions
+  router agents that use an HA conversation integration have a known issue (see
+  [Troubleshooting](#router-always-falls-back-on-newer-home-assistant)).
+- **better-profanity** 0.7.0+ (installed automatically by Home Assistant)
+- At least one AI agent: the built-in Home Assistant agent, any HA conversation integration (Ollama, OpenAI, Google Gemini, Anthropic …), a direct Ollama server, or a Brave Search API key
+- **detoxify** (optional, for the ML toxicity stage of guard rails): about 200 MB including PyTorch. It is not installed automatically and is not supported on Home Assistant OS.
 
 ---
 
@@ -345,13 +353,13 @@ Each agent exposes a statistics sensor in Home Assistant:
 1. Open HACS in Home Assistant
 2. Go to **Integrations**
 3. Click the three-dot menu → **Custom repositories**
-4. Add `https://github.com/pfrye/NeuralBridge` with category **Integration**
+4. Add `https://github.com/fregster/NeuralBridge` with category **Integration**
 5. Click **Install** on the NeuralBridge card
 6. Restart Home Assistant
 
 ### Manual
 
-1. Download the [latest release](https://github.com/pfrye/NeuralBridge/releases/latest)
+1. Download the [latest release](https://github.com/fregster/NeuralBridge/releases/latest)
 2. Extract and copy the `custom_components/neuralbridge/` folder into your Home Assistant `config/custom_components/` directory
 3. Restart Home Assistant
 
@@ -539,6 +547,14 @@ On Home Assistant OS, use the machine's LAN IP instead of `localhost`.
 - Check HA logs for routing errors: `custom_components.neuralbridge`
 - Confirm the agent's target service is running (Ollama, cloud integration)
 
+### Router always falls back on newer Home Assistant
+
+**Known issue:** on recent Home Assistant releases a router agent that uses an HA conversation
+integration (for example the Ollama integration) fails on every request, logging
+`string value is None at 'conversation_id'` and then `applying fallback`. Requests are still
+answered, using the router's fallback decision, but the classification is skipped. The fix is
+the first item in the release programme.
+
 ### Ollama connection failed during setup
 
 - Confirm Ollama is running: `ollama list`
@@ -581,82 +597,62 @@ See [docs/user-guide/agent-configuration.md](docs/user-guide/agent-configuration
 
 ---
 
+## Actions
+
+NeuralBridge registers these actions (Developer tools → Actions):
+
+| Action | Fields | What it does |
+|---|---|---|
+| `neuralbridge.clear_conversation` | `conversation_id` (required) | Clears the session history for one conversation, e.g. when an Alexa skill session ends. |
+| `neuralbridge.run_benchmark` | `agent_id` (required) | Runs the capability benchmark now for one agent (Ollama or HA conversation agents). The agent ID is shown in the agent sensor's attributes. |
+| `neuralbridge.clear_preferences` | none | Deletes all learned preferences. |
+| `neuralbridge.manage_preference` | `action` (`add`/`edit`/`remove`), `key`, `value`, `category` (`source`/`location`/`format`) | Adds, changes or removes one learned preference. |
+
+```yaml
+action: neuralbridge.manage_preference
+data:
+  action: add
+  key: news_source
+  value: BBC
+  category: source
+```
+
+---
+
+## Removing NeuralBridge
+
+1. If NeuralBridge is your voice assistant's conversation agent, first pick another agent under
+   **Settings → Voice assistants**.
+2. Go to **Settings → Devices & services → NeuralBridge**, open the menu (⋮) and choose
+   **Delete**. This removes its agents, sensors and stored data (benchmark profiles and learned
+   preferences).
+3. If you installed through HACS, open **HACS → NeuralBridge → ⋮ → Remove**. For a manual
+   install, delete `config/custom_components/neuralbridge/`.
+4. Restart Home Assistant.
+
+---
+
 ## Development
 
-### Prerequisites
+Contributions are welcome. Start with [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md); the
+full rules (for people and AI coding agents) are in [AGENTS.md](AGENTS.md).
 
 ```bash
-pip install -r requirements_test.txt
+uv venv --python 3.13 .venv
+uv pip install --python .venv/bin/python -r requirements_test.txt
+make check   # ruff, black, mypy --strict, pytest with 100 % coverage
 ```
 
-### Running Tests
-
-```bash
-# Run all tests with coverage
-pytest --cov --cov-fail-under=100
-
-# Run a specific test file
-pytest tests/unit/test_conversation.py -v
-
-# View HTML coverage report
-pytest --cov --cov-report=html
-open htmlcov/index.html
-```
-
-### Code Quality
-
-```bash
-# Format
-black custom_components tests
-
-# Lint (includes security checks)
-ruff check custom_components tests
-
-# Type check
-mypy custom_components
-```
-
-All checks must pass before committing. CI enforces 100% test coverage, Black formatting, Ruff linting, and Mypy strict type checking.
-
-See [docs/DEVELOPMENT_GUIDE.md](docs/DEVELOPMENT_GUIDE.md) and [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) for full standards.
-
-### Project Layout
-
-```
-NeuralBridge/
-├── custom_components/neuralbridge/   # Integration source
-│   ├── conversation.py               # Core routing logic
-│   ├── config_flow.py                # UI configuration flows
-│   ├── const.py                      # All constants and defaults
-│   ├── circuit_breaker.py            # Per-agent failure tracking
-│   ├── entity_context.py             # HA entity summary for router prompts
-│   ├── guard_rail.py                 # Input/output content filtering
-│   ├── languages_loader.py           # Language file loader
-│   ├── ollama_client.py              # Async Ollama HTTP client
-│   ├── prompts_loader.py             # Loads prompts from prompts/ directory
-│   ├── response_cache.py             # TTL response cache
-│   ├── session_memory.py             # Ollama conversation history
-│   ├── statistics.py                 # Request/latency counters
-│   ├── sensor.py                     # HA statistics sensors
-│   ├── web_search_client.py          # Brave Search API client
-│   └── prompts/                      # Customisable prompt templates
-├── tests/                            # Unit + integration tests
-├── docs/                             # All documentation
-└── config/examples/                  # Sample configurations
-```
+Architecture: [docs/architecture/README.md](docs/architecture/README.md). Releases:
+[docs/RELEASING.md](docs/RELEASING.md). Current work programme:
+[docs/planning/platinum-programme.md](docs/planning/platinum-programme.md).
 
 ---
 
 ## Contributing
 
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/my-feature`
-3. Write tests first (TDD)
-4. Implement the feature
-5. Ensure all checks pass: `black . && ruff check custom_components tests && mypy custom_components && pytest --cov --cov-fail-under=100`
-6. Open a pull request
-
-Please read [docs/DEVELOPMENT_GUIDE.md](docs/DEVELOPMENT_GUIDE.md) before contributing.
+See [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). Security issues: please report them
+privately as described in [.github/SECURITY.md](.github/SECURITY.md).
 
 ---
 
@@ -670,18 +666,21 @@ Please read [docs/DEVELOPMENT_GUIDE.md](docs/DEVELOPMENT_GUIDE.md) before contri
 | [Usage Guide](docs/user-guide/usage.md) | Day-to-day usage and tips |
 | [Configuration Examples](docs/CONFIGURATION_EXAMPLES.md) | Real-world setup scenarios |
 | [Architecture](docs/architecture/README.md) | System design and component map |
-| [Development Guide](docs/DEVELOPMENT_GUIDE.md) | Coding standards and workflow |
+| [Contributing](.github/CONTRIBUTING.md) | How to set up, test and submit changes |
+| [AGENTS.md](AGENTS.md) | Project rules for contributors and AI coding agents |
+| [Releasing](docs/RELEASING.md) | Versioning, release gates and the Marketplace listing |
+| [Release programme](docs/planning/platinum-programme.md) | Road to the HA Marketplace and Quality Scale Platinum |
+| [Development Guide](docs/DEVELOPMENT_GUIDE.md) | Coding standards and workflow (long form) |
 | [Coding Standards](docs/CODING_STANDARDS.md) | Quick reference for code quality rules |
 
 ---
 
 ## Support
 
-- **Bug reports & feature requests**: [GitHub Issues](https://github.com/pfrye/NeuralBridge/issues)
-- **Questions & discussion**: [GitHub Discussions](https://github.com/pfrye/NeuralBridge/discussions)
+- **Bug reports & feature requests**: [GitHub Issues](https://github.com/fregster/NeuralBridge/issues)
 
 ---
 
 ## License
 
-See [LICENSE](LICENSE) for details.
+GNU General Public License v3.0; see [LICENSE](LICENSE).

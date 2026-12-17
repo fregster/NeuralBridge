@@ -4,7 +4,7 @@
 
 1. **Install via HACS**
    - HACS → Integrations → Custom repositories
-   - Add: `https://github.com/pfrye/NeuralBridge`
+   - Add: `https://github.com/fregster/NeuralBridge`
    - Install and restart Home Assistant
 
 2. **Add the integration**
@@ -112,4 +112,4 @@ logger:
 - [Agent configuration reference](agent-configuration.md)
 - [Usage guide](../user-guide/usage.md)
 - [Configuration examples](../CONFIGURATION_EXAMPLES.md)
-- [GitHub Issues](https://github.com/pfrye/NeuralBridge/issues)
+- [GitHub Issues](https://github.com/fregster/NeuralBridge/issues)

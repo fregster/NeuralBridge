@@ -1,0 +1,157 @@
+# Integration Quality Scale self-assessment for NeuralBridge.
+# Custom integrations are not officially graded. This file tracks progress towards
+# Platinum. Work items: docs/planning/platinum-programme.md (item IDs in comments).
+# Rule: never mark a rule `done` without naming the test or doc that proves it.
+# Baseline assessed 2026-12-17 (docs/planning/2026-12-quality-review.md).
+rules:
+  # Bronze
+  action-setup:
+    status: todo
+    comment: Services are registered in async_setup_entry and removed with the last entry (P2.2).
+  appropriate-polling:
+    status: exempt
+    comment: No polling. Entities set should_poll False and update through the dispatcher.
+  brands:
+    status: todo
+    comment: No brand/ folder yet (P1.2).
+  common-modules:
+    status: todo
+    comment: No shared entity base class; sensor setup is repeated (P2.4).
+  config-flow: done
+  config-flow-test-coverage:
+    status: done
+    comment: config_flow.py has 100 % line and branch coverage (tests/unit/test_config_flow.py).
+  dependency-transparency:
+    status: todo
+    comment: better-profanity is unpinned; aiohttp is listed needlessly; detoxify is undeclared (P1.1, P2.7).
+  docs-actions:
+    status: done
+    comment: README section "Actions" documents all four actions with fields and an example.
+  docs-conditions:
+    status: exempt
+    comment: The integration provides no conditions.
+  docs-high-level-description: done
+  docs-installation-instructions:
+    status: todo
+    comment: README install links point at the wrong GitHub owner (fixed in the review); finish when the first release exists (P1.6).
+  docs-removal-instructions:
+    status: done
+    comment: README section "Removing NeuralBridge".
+  docs-triggers:
+    status: exempt
+    comment: The integration provides no triggers.
+  entity-event-setup:
+    status: done
+    comment: Dispatcher listeners are connected in async_added_to_hass through async_on_remove (sensor.py).
+  entity-unique-id: done
+  has-entity-name:
+    status: todo
+    comment: Entities set _attr_name by hand (P2.3).
+  runtime-data:
+    status: todo
+    comment: State lives in hass.data[DOMAIN][entry_id] (P2.1).
+  test-before-configure:
+    status: done
+    comment: The config flow tests the Ollama connection before creating an agent.
+  test-before-setup:
+    status: todo
+    comment: Decide between a check plus ConfigEntryNotReady and exempt (P2.5).
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions:
+    status: todo
+    comment: Handlers never raise ServiceValidationError; unknown agent_id is a silent no-op (P3.1).
+  config-entry-unloading:
+    status: todo
+    comment: Unload works, but benchmark tasks use hass.async_create_task, not entry-scoped background tasks (P3.6).
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: todo
+    comment: P3.3.
+  integration-owner:
+    status: todo
+    comment: manifest codeowners is @pfrye; the repository owner is @fregster (P1.1).
+  log-when-unavailable:
+    status: todo
+    comment: P3.3.
+  parallel-updates:
+    status: todo
+    comment: P3.4.
+  reauthentication-flow:
+    status: todo
+    comment: Brave API keys have no reauth path (P3.2).
+  test-coverage:
+    status: done
+    comment: 100 % line coverage gate; branch coverage 99.57 %, gate added in P0.8.
+
+  # Gold
+  devices:
+    status: todo
+    comment: P5.1.
+  diagnostics:
+    status: todo
+    comment: P5.2.
+  discovery:
+    status: exempt
+    comment: A software router with no discoverable devices (P5.9).
+  discovery-update-info:
+    status: exempt
+    comment: No discovery.
+  docs-data-update:
+    status: todo
+    comment: P5.8.
+  docs-examples:
+    status: done
+    comment: README "Example Setups" and config/examples/.
+  docs-known-limitations:
+    status: todo
+    comment: P5.8.
+  docs-supported-devices:
+    status: todo
+    comment: Document the supported agent types and providers as the "devices" (P5.8).
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: todo
+    comment: P5.7.
+  entity-category:
+    status: todo
+    comment: P5.3.
+  entity-device-class:
+    status: todo
+    comment: P5.3.
+  entity-disabled-by-default:
+    status: todo
+    comment: P5.3.
+  entity-translations:
+    status: todo
+    comment: P2.3, P5.4.
+  exception-translations:
+    status: todo
+    comment: P3.1, P5.4.
+  icon-translations:
+    status: todo
+    comment: P5.4.
+  reconfiguration-flow:
+    status: todo
+    comment: P5.5.
+  repair-issues:
+    status: todo
+    comment: P5.6.
+  stale-devices:
+    status: todo
+    comment: P5.7.
+
+  # Platinum
+  async-dependency:
+    status: todo
+    comment: I/O is async; confirm better-profanity stays in the executor (P6.2).
+  inject-websession:
+    status: todo
+    comment: 5 aiohttp.ClientSession() created by hand (P6.1).
+  strict-typing:
+    status: done
+    comment: mypy --strict passes (make type); py.typed to be added in P6.3.

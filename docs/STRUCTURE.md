@@ -5,7 +5,7 @@
 ```
 NeuralBridge/
 ├── .github/
-│   ├── .copilot-instructions.md     Project development guidelines
+│   ├── copilot-instructions.md      Points Copilot at AGENTS.md
 │   └── workflows/
 │       ├── test.yml                 Testing pipeline
 │       └── validate.yml             HACS/Hassfest validation
@@ -141,7 +141,8 @@ NeuralBridge/
 │       ├── basic_configuration.yaml
 │       ├── advanced_configuration.yaml
 │       └── alexa_integration.yaml
-├── CLAUDE.md                        Claude Code instructions (root — required)
+├── AGENTS.md                        Rules for all AI agents and contributors (root — single source)
+├── CLAUDE.md                        Imports AGENTS.md (root — required)
 ├── LICENSE
 ├── README.md                        Project overview (root — required by HACS/GitHub)
 ├── hacs.json                        HACS metadata

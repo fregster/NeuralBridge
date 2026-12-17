@@ -13,14 +13,14 @@
 3. Click the three-dot menu in the top right
 4. Select **Custom repositories**
 5. Add the repository:
-   - URL: `https://github.com/pfrye/NeuralBridge`
+   - URL: `https://github.com/fregster/NeuralBridge`
    - Category: Integration
 6. Click **Install** on the NeuralBridge card
 7. Restart Home Assistant
 
 ## Manual Installation
 
-1. Download the latest release from [GitHub Releases](https://github.com/pfrye/NeuralBridge/releases)
+1. Download the latest release from [GitHub Releases](https://github.com/fregster/NeuralBridge/releases)
 2. Extract the archive
 3. Copy the `custom_components/neuralbridge/` folder into your Home Assistant `config/custom_components/` directory
 4. Restart Home Assistant

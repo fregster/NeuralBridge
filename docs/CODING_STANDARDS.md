@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document provides a quick reference for NeuralBridge coding standards. For comprehensive details, see [docs/DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md) and [.github/.copilot-instructions.md](../.github/.copilot-instructions.md).
+This document provides a quick reference for NeuralBridge coding standards. For comprehensive details, see [docs/DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md) and [AGENTS.md](../AGENTS.md) (authoritative) and [STANDARDS_REFERENCE.md](STANDARDS_REFERENCE.md).
 
 ## The Three Pillars (In Order of Importance)
 
@@ -336,8 +336,8 @@ When making decisions, follow this priority order:
 ## Resources
 
 - **Development Guide**: [docs/DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)
-- **Copilot Instructions**: [.github/.copilot-instructions.md](../.github/.copilot-instructions.md)
-- **Claude Instructions**: [CLAUDE.md](../CLAUDE.md)
+- **Agent rules (all agents)**: [AGENTS.md](../AGENTS.md)
+- **Long-form standards**: [STANDARDS_REFERENCE.md](STANDARDS_REFERENCE.md)
 - **Home Assistant Dev Docs**: https://developers.home-assistant.io/
 - **OWASP Top 10**: https://owasp.org/www-project-top-ten/
 - **Ruff Rules**: https://docs.astral.sh/ruff/rules/
