@@ -256,4 +256,6 @@ only_mutate = [
     "custom_components/neuralbridge/session_memory.py",
 ]
 pytest_add_cli_args_test_selection = ["tests/unit"]
+# Files outside custom_components/ that the tests read (tests/ is copied by default).
+also_copy = ["hacs.json"]
 pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "--timeout=0"]
