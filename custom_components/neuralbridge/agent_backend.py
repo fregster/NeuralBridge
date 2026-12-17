@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, runtime_checkab
 from homeassistant.components.conversation import ConversationInput, ConversationResult
 from homeassistant.components.conversation.const import DOMAIN as CONVERSATION_DOMAIN
 from homeassistant.helpers import intent
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     AGENT_TYPE_INTEGRATED,
@@ -204,7 +205,7 @@ class OllamaAgentBackend:
             url: str = self._agent_config.get(CONF_OLLAMA_URL, "")
             model: str = self._agent_config.get(CONF_OLLAMA_MODEL, "")
             timeout: int = self._agent_config.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)
-            self._client = OllamaClient(url, model, timeout)
+            self._client = OllamaClient(async_get_clientsession(self._hass), url, model, timeout)
         return self._client
 
     async def process(
@@ -233,10 +234,8 @@ class OllamaAgentBackend:
         return _make_result(self._hass, ollama_resp.content, user_input.conversation_id)
 
     async def close(self) -> None:
-        """Close the underlying :class:`OllamaClient` HTTP session."""
-        if self._client is not None:
-            await self._client.close()
-            self._client = None
+        """Drop the cached client; the shared HTTP session belongs to Home Assistant."""
+        self._client = None
 
 
 class IntegratedAgentBackend:
@@ -441,6 +440,7 @@ class WebSearchAgentBackend:
 
         if self._client is None:
             self._client = WebSearchClient(
+                async_get_clientsession(self._hass),
                 {
                     CONF_SEARCH_PROVIDER: self._agent_config.get(CONF_SEARCH_PROVIDER),
                     CONF_SEARCH_API_KEY: self._agent_config.get(CONF_SEARCH_API_KEY, ""),
@@ -451,7 +451,7 @@ class WebSearchAgentBackend:
                         CONF_SEARCH_MAX_SNIPPET_LEN, DEFAULT_SEARCH_MAX_SNIPPET_LEN
                     ),
                     "timeout": self._agent_config.get("timeout", DEFAULT_SEARCH_TIMEOUT),
-                }
+                },
             )
         return self._client
 
@@ -481,10 +481,8 @@ class WebSearchAgentBackend:
         return _make_result(self._hass, summary, user_input.conversation_id)
 
     async def close(self) -> None:
-        """Close the underlying :class:`WebSearchClient` HTTP session."""
-        if self._client is not None:
-            await self._client.close()
-            self._client = None
+        """Drop the cached client; the shared HTTP session belongs to Home Assistant."""
+        self._client = None
 
 
 # ---------------------------------------------------------------------------

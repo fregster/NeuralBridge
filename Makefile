@@ -11,6 +11,7 @@
 #   make format-check — ruff format --check (no changes)
 #   make type         — mypy strict
 #   make test         — pytest with 100% coverage gate
+#   make precommit    — every pre-commit hook over every file (what CI lints)
 #   make clean        — remove build/coverage artefacts
 
 .DEFAULT_GOAL := check
@@ -46,6 +47,10 @@ type:  ## Mypy strict type checking
 .PHONY: test
 test:  ## Run pytest with 100% coverage gate
 	$(RUN) pytest
+
+.PHONY: precommit
+precommit:  ## Run every pre-commit hook over every file
+	$(RUN) pre-commit run --all-files
 
 .PHONY: clean
 clean:  ## Remove coverage and cache artefacts

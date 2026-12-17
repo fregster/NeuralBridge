@@ -17,6 +17,7 @@ from homeassistant.components.conversation import (
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -769,31 +770,31 @@ async def test_async_process_router_blocks_request(hass: HomeAssistant) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_async_will_remove_from_hass_closes_clients(
+async def test_async_will_remove_from_hass_drops_clients(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """async_will_remove_from_hass closes all Ollama clients."""
+    """async_will_remove_from_hass drops Ollama clients without closing HA's session."""
     conv_agent = NeuralBridgeAgent(hass, mock_config_entry)
     mock_client = AsyncMock()
     conv_agent._ollama_clients["agent-1"] = mock_client
 
     await conv_agent.async_will_remove_from_hass()
 
-    mock_client.close.assert_called_once()
+    mock_client.close.assert_not_called()
     assert len(conv_agent._ollama_clients) == 0
 
 
-async def test_async_will_remove_from_hass_closes_web_search_clients(
+async def test_async_will_remove_from_hass_drops_web_search_clients(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """async_will_remove_from_hass closes all WebSearchClient instances."""
+    """async_will_remove_from_hass drops WebSearchClients without closing HA's session."""
     conv_agent = NeuralBridgeAgent(hass, mock_config_entry)
     mock_ws_client = AsyncMock()
     conv_agent._web_search_clients["agent-ws"] = mock_ws_client
 
     await conv_agent.async_will_remove_from_hass()
 
-    mock_ws_client.close.assert_called_once()
+    mock_ws_client.close.assert_not_called()
     assert len(conv_agent._web_search_clients) == 0
 
 
@@ -2311,8 +2312,10 @@ async def test_guard_rail_checker_uses_custom_rules(hass: HomeAssistant) -> None
     safe_result_gr = GuardRailResult(is_safe=True, confidence=0.1, category="")
 
     captured_kwargs: dict = {}
+    captured_args: list = []
 
-    def capture_checker(**kwargs):
+    def capture_checker(*args, **kwargs):
+        captured_args.extend(args)
         captured_kwargs.update(kwargs)
         mock_instance = MagicMock()
         mock_instance.check_output = AsyncMock(return_value=safe_result_gr)
@@ -2328,6 +2331,8 @@ async def test_guard_rail_checker_uses_custom_rules(hass: HomeAssistant) -> None
         )
 
     assert captured_kwargs.get("rules") == custom_rules
+    # The checker receives Home Assistant's shared aiohttp session.
+    assert captured_args == [async_get_clientsession(hass)]
 
 
 # ---------------------------------------------------------------------------
@@ -2638,11 +2643,6 @@ async def test_classify_with_router_pass_dispatches_signal(
 
     expected = SIGNAL_STATS_UPDATED.format(entry_id=entry.entry_id)
     assert expected in dispatched
-
-
-# ---------------------------------------------------------------------------
-# Test 74 — NeuralBridgeAgent reads CircuitBreaker from entry.runtime_data
-# ---------------------------------------------------------------------------
 
 
 def test_agent_reads_circuit_breaker_from_runtime_data(hass: HomeAssistant) -> None:
@@ -7084,7 +7084,6 @@ async def test_process_with_ollama_calls_update_realworld_telemetry(
     agent_cfg = _make_ollama_agent(agent_id="telem-1", name="Telem")
 
     mock_benchmarker = MagicMock(spec=AgentBenchmarker)
-    # Populate runtime_data so _get_benchmarker() finds the mock benchmarker
     build_runtime_data(hass, mock_config_entry, benchmarker=mock_benchmarker)
 
     mock_client = MagicMock()

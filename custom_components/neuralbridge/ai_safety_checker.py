@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from .const import (
     CONF_AGENT_TYPE,
@@ -20,6 +20,9 @@ from .const import (
 from .guard_rail_types import GuardRailResult
 from .ollama_client import OllamaClient
 from .prompts_loader import load_prompt
+
+if TYPE_CHECKING:
+    import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,13 +76,16 @@ class AISafetyChecker:
 
     _MAX_PROMPT_TEXT_LENGTH = 500
 
-    def __init__(self, ai_threshold: float = 0.7) -> None:
+    def __init__(self, session: aiohttp.ClientSession, ai_threshold: float = 0.7) -> None:
         """Initialise the AI safety checker.
 
         Args:
+            session: Shared HTTP session (Home Assistant's ``async_get_clientsession``)
+                used for the Ollama call.  Never closed by this checker.
             ai_threshold: Minimum confidence score below which AI is consulted.
                 This is checked externally by the orchestrating ``GuardRailChecker``.
         """
+        self._session = session
         self._ai_threshold = ai_threshold
 
     async def check(
@@ -108,20 +114,16 @@ class AISafetyChecker:
             if not isinstance(ollama_url, str) or not isinstance(ollama_model, str):
                 return GuardRailResult(is_safe=True, confidence=0.5)
 
-            client = OllamaClient(ollama_url, ollama_model, timeout)
+            client = OllamaClient(self._session, ollama_url, ollama_model, timeout)
             prompt = self._create_safety_prompt(text)
 
-            try:
-                async with asyncio.timeout(timeout):
-                    response = await client.generate(prompt)
+            async with asyncio.timeout(timeout):
+                response = await client.generate(prompt)
 
-                if not response:
-                    return GuardRailResult(is_safe=True, confidence=0.5)
+            if not response:
+                return GuardRailResult(is_safe=True, confidence=0.5)
 
-                return self._parse_ai_response(response.content)
-
-            finally:
-                await client.close()
+            return self._parse_ai_response(response.content)
 
         except asyncio.TimeoutError:
             _LOGGER.warning("AI guard rail check timed out")

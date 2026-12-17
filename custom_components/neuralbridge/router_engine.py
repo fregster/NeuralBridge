@@ -170,7 +170,7 @@ class RouterEngine:
         """
         self._agent = agent
         # Share the agent's client cache so tests can inspect / seed it directly.
-        self._ollama_backend = OllamaRouterBackend(agent._ollama_clients)
+        self._ollama_backend = OllamaRouterBackend(agent.hass, agent._ollama_clients)
         self._integrated_backend = IntegratedRouterBackend(agent.hass)
 
     async def _check_with_routers(

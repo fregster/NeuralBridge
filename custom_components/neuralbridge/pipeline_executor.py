@@ -11,6 +11,7 @@ from homeassistant.components.conversation import (
     ConversationInput,
     ConversationResult,
 )
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .agent_retry_engine import AgentRetryEngine
@@ -526,7 +527,9 @@ class PipelineExecutor:
         }
 
         if agent_id not in self._agent._web_search_clients:
-            self._agent._web_search_clients[agent_id] = WebSearchClient(config_for_client)
+            self._agent._web_search_clients[agent_id] = WebSearchClient(
+                async_get_clientsession(self._agent.hass), config_for_client
+            )
 
         client = self._agent._web_search_clients[agent_id]
         summary = await client.search_and_summarise(user_input.text)

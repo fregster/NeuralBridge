@@ -14,6 +14,7 @@ from homeassistant import config_entries
 from homeassistant.components.conversation import DOMAIN as CONVERSATION_DOMAIN
 from homeassistant.core import callback
 from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .agent_benchmark import BenchmarkStatus
 from .const import (
@@ -809,10 +810,10 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
             return "invalid_url_scheme"
 
         try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.get(f"{url}/api/tags", timeout=aiohttp.ClientTimeout(total=5)) as response,
-            ):
+            session = async_get_clientsession(self.hass)
+            async with session.get(
+                f"{url}/api/tags", timeout=aiohttp.ClientTimeout(total=5)
+            ) as response:
                 if response.status != _HTTP_OK:
                     return "cannot_connect"
                 data = await response.json()
@@ -1185,15 +1186,13 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
         }
         params: dict[str, Any] = {"q": "test", "count": 1}
         try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.get(
-                    "https://api.search.brave.com/res/v1/web/search",
-                    params=params,
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=10),
-                ) as response,
-            ):
+            session = async_get_clientsession(self.hass)
+            async with session.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                params=params,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as response:
                 if response.status == _HTTP_OK:
                     return None
                 if response.status in (401, 403):
@@ -1220,15 +1219,13 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
         }
         params: dict[str, Any] = {"q": "test"}
         try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.get(
-                    "https://api.search.brave.com/res/v1/answer",
-                    params=params,
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=10),
-                ) as response,
-            ):
+            session = async_get_clientsession(self.hass)
+            async with session.get(
+                "https://api.search.brave.com/res/v1/answer",
+                params=params,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as response:
                 if response.status == _HTTP_OK:
                     return None
                 if response.status in (401, 403):

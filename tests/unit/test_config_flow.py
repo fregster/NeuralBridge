@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
+import pytest
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -99,12 +100,15 @@ from tests.conftest import build_runtime_data
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+    from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-_PATCH_SESSION = "custom_components.neuralbridge.config_flow.aiohttp.ClientSession"
+_OLLAMA_URL = "http://localhost:11434"
+_BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
+_BRAVE_ANSWERS_URL = "https://api.search.brave.com/res/v1/answer"
 
 
 def _make_config_flow(hass: HomeAssistant) -> NeuralBridgeConfigFlow:
@@ -144,33 +148,6 @@ def _entry_with_agents(hass: HomeAssistant, agents: list[dict[str, Any]]) -> Moc
     )
     entry.add_to_hass(hass)
     return entry
-
-
-def _make_session_cm(status: int = 200, models: list[str] | None = None) -> MagicMock:
-    """Build nested async-context-manager mocks for _validate_ollama_connection.
-
-    Simulates::
-
-        async with aiohttp.ClientSession() as session:
-            async with session.get(...) as response:
-                ...
-    """
-    mock_response = MagicMock()
-    mock_response.status = status
-    mock_response.json = AsyncMock(return_value={"models": [{"name": m} for m in (models or [])]})
-
-    get_cm = MagicMock()
-    get_cm.__aenter__ = AsyncMock(return_value=mock_response)
-    get_cm.__aexit__ = AsyncMock(return_value=None)
-
-    mock_session = MagicMock()
-    mock_session.get = MagicMock(return_value=get_cm)
-
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    return session_cm
 
 
 def _ollama_agent(agent_id: str = "agent-1", **overrides: Any) -> dict[str, Any]:
@@ -241,98 +218,36 @@ async def test_validate_ollama_connection_invalid_scheme(
 
 
 # ---------------------------------------------------------------------------
-# Test 2 — _validate_ollama_connection: aiohttp.ClientError → 'cannot_connect'
+# Tests 2-6 — _validate_ollama_connection over HA's shared session (aioclient_mock)
 # ---------------------------------------------------------------------------
 
 
-async def test_validate_ollama_connection_client_error(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("mock_kwargs", "expected"),
+    [
+        ({"exc": aiohttp.ClientError("connection refused")}, "cannot_connect"),
+        ({"status": 503}, "cannot_connect"),
+        ({"json": {"models": [{"name": "codellama"}, {"name": "mistral"}]}}, "model_not_found"),
+        ({"json": {"models": [{"name": "llama3"}, {"name": "codellama"}]}}, None),
+        ({"exc": RuntimeError("unexpected")}, "unknown"),
+    ],
+    ids=["client_error", "non_200", "model_not_found", "success", "unexpected_error"],
+)
+async def test_validate_ollama_connection_http(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    mock_kwargs: dict[str, Any],
+    expected: str | None,
 ) -> None:
-    """aiohttp.ClientError raised during GET returns 'cannot_connect'."""
+    """/api/tags is fetched through HA's shared session; each outcome maps to its error key."""
+    aioclient_mock.get(f"{_OLLAMA_URL}/api/tags", **mock_kwargs)
     handler = _make_handler(mock_config_entry, hass)
 
-    get_cm = MagicMock()
-    get_cm.__aenter__ = AsyncMock(side_effect=aiohttp.ClientError("connection refused"))
-    get_cm.__aexit__ = AsyncMock(return_value=None)
+    result = await handler._validate_ollama_connection(_OLLAMA_URL, "llama3")
 
-    mock_session = MagicMock()
-    mock_session.get = MagicMock(return_value=get_cm)
-
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(_PATCH_SESSION, return_value=session_cm):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-
-    assert result == "cannot_connect"
-
-
-# ---------------------------------------------------------------------------
-# Test 3 — _validate_ollama_connection: non-200 status → 'cannot_connect'
-# ---------------------------------------------------------------------------
-
-
-async def test_validate_ollama_connection_non_200(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 503 from /api/tags returns 'cannot_connect'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_SESSION, return_value=_make_session_cm(status=503)):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-    assert result == "cannot_connect"
-
-
-# ---------------------------------------------------------------------------
-# Test 4 — _validate_ollama_connection: model absent → 'model_not_found'
-# ---------------------------------------------------------------------------
-
-
-async def test_validate_ollama_connection_model_not_found(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Requested model absent from the server's model list returns 'model_not_found'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = _make_session_cm(status=200, models=["codellama", "mistral"])
-    with patch(_PATCH_SESSION, return_value=session_cm):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-    assert result == "model_not_found"
-
-
-# ---------------------------------------------------------------------------
-# Test 5 — _validate_ollama_connection: model present → None (success)
-# ---------------------------------------------------------------------------
-
-
-async def test_validate_ollama_connection_success(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Model present in server list returns None (no error)."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = _make_session_cm(status=200, models=["llama3", "codellama"])
-    with patch(_PATCH_SESSION, return_value=session_cm):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-    assert result is None
-
-
-# ---------------------------------------------------------------------------
-# Test 6 — _validate_ollama_connection: unexpected exception → 'unknown'
-# ---------------------------------------------------------------------------
-
-
-async def test_validate_ollama_connection_unexpected_error(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Unexpected exception during validation returns 'unknown'."""
-    handler = _make_handler(mock_config_entry, hass)
-
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=RuntimeError("unexpected"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(_PATCH_SESSION, return_value=session_cm):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-    assert result == "unknown"
+    assert result == expected
+    assert aioclient_mock.call_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -2332,8 +2247,6 @@ async def test_configure_routing_agent_delete_from_menu_sets_editing_agent(
 # Web Search Agent — Config Flow Tests
 # ===========================================================================
 
-_PATCH_BRAVE_SESSION = "custom_components.neuralbridge.config_flow.aiohttp.ClientSession"
-
 
 def _web_search_agent(agent_id: str = "ws-1", **overrides: Any) -> dict[str, Any]:
     """Return a minimal web search agent config dict."""
@@ -2353,25 +2266,6 @@ def _web_search_agent(agent_id: str = "ws-1", **overrides: Any) -> dict[str, Any
     }
     base.update(overrides)
     return base
-
-
-def _make_brave_session_cm(status: int = 200) -> MagicMock:
-    """Build nested async-context-manager mocks for _validate_brave_api_key."""
-    mock_response = MagicMock()
-    mock_response.status = status
-
-    get_cm = MagicMock()
-    get_cm.__aenter__ = AsyncMock(return_value=mock_response)
-    get_cm.__aexit__ = AsyncMock(return_value=None)
-
-    mock_session = MagicMock()
-    mock_session.get = MagicMock(return_value=get_cm)
-
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    return session_cm
 
 
 # ---------------------------------------------------------------------------
@@ -2543,72 +2437,35 @@ async def test_validate_web_search_connection_brave_delegates_to_validate_key(
 # ---------------------------------------------------------------------------
 
 
-async def test_validate_brave_api_key_http_200_returns_none(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("mock_kwargs", "expected"),
+    [
+        ({"status": 200}, None),
+        ({"status": 401}, "invalid_api_key"),
+        ({"status": 403}, "invalid_api_key"),
+        ({"status": 500}, "search_api_unreachable"),
+        ({"exc": aiohttp.ClientError("timeout")}, "search_api_unreachable"),
+        ({"exc": RuntimeError("unexpected!")}, "unknown"),
+    ],
+    ids=["200", "401", "403", "500", "client_error", "unexpected"],
+)
+async def test_validate_brave_api_key_http(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    mock_kwargs: dict[str, Any],
+    expected: str | None,
 ) -> None:
-    """HTTP 200 from Brave → None (success)."""
+    """Brave Search key validation uses HA's shared session and maps each outcome."""
+    aioclient_mock.get(_BRAVE_SEARCH_URL, **mock_kwargs)
     handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(200)):
-        result = await handler._validate_brave_api_key("valid-key")
-    assert result is None
 
+    result = await handler._validate_brave_api_key("key")
 
-async def test_validate_brave_api_key_http_401_returns_invalid(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 401 from Brave → 'invalid_api_key'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(401)):
-        result = await handler._validate_brave_api_key("bad-key")
-    assert result == "invalid_api_key"
-
-
-async def test_validate_brave_api_key_http_403_returns_invalid(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 403 from Brave → 'invalid_api_key'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(403)):
-        result = await handler._validate_brave_api_key("forbidden-key")
-    assert result == "invalid_api_key"
-
-
-async def test_validate_brave_api_key_http_500_returns_unreachable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Non-200/401/403 status → 'search_api_unreachable'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(500)):
-        result = await handler._validate_brave_api_key("key")
-    assert result == "search_api_unreachable"
-
-
-async def test_validate_brave_api_key_client_error_returns_unreachable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """aiohttp.ClientError → 'search_api_unreachable'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=aiohttp.ClientError("timeout"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(_PATCH_BRAVE_SESSION, return_value=session_cm):
-        result = await handler._validate_brave_api_key("key")
-    assert result == "search_api_unreachable"
-
-
-async def test_validate_brave_api_key_unexpected_exception_returns_unknown(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """An unexpected exception during validation returns 'unknown'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=RuntimeError("unexpected!"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(_PATCH_BRAVE_SESSION, return_value=session_cm):
-        result = await handler._validate_brave_api_key("key")
-    assert result == "unknown"
+    assert result == expected
+    assert aioclient_mock.call_count == 1
+    _method, _url, _data, headers = aioclient_mock.mock_calls[0]
+    assert headers["X-Subscription-Token"] == "key"
 
 
 # ---------------------------------------------------------------------------
@@ -2907,70 +2764,33 @@ async def test_validate_web_search_connection_brave_combined_search_key_fails_re
 # ---------------------------------------------------------------------------
 
 
-async def test_validate_brave_answers_api_key_http_200_returns_none(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("mock_kwargs", "expected"),
+    [
+        ({"status": 200}, None),
+        ({"status": 401}, "invalid_answers_api_key"),
+        ({"status": 403}, "invalid_answers_api_key"),
+        ({"status": 500}, "search_api_unreachable"),
+        ({"exc": aiohttp.ClientError("timeout")}, "search_api_unreachable"),
+        ({"exc": RuntimeError("boom")}, "unknown"),
+    ],
+    ids=["200", "401", "403", "500", "client_error", "unexpected"],
+)
+async def test_validate_brave_answers_api_key_http(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    mock_kwargs: dict[str, Any],
+    expected: str | None,
 ) -> None:
-    """HTTP 200 from Brave Answers → None (success)."""
+    """Brave Answers key validation uses HA's shared session and maps each outcome."""
+    aioclient_mock.get(_BRAVE_ANSWERS_URL, **mock_kwargs)
     handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(200)):
-        result = await handler._validate_brave_answers_api_key("valid-answers-key")
-    assert result is None
 
+    result = await handler._validate_brave_answers_api_key("key")
 
-async def test_validate_brave_answers_api_key_http_401_returns_invalid(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 401 from Brave Answers → 'invalid_answers_api_key'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(401)):
-        result = await handler._validate_brave_answers_api_key("bad-answers-key")
-    assert result == "invalid_answers_api_key"
-
-
-async def test_validate_brave_answers_api_key_http_403_returns_invalid(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 403 from Brave Answers → 'invalid_answers_api_key'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(403)):
-        result = await handler._validate_brave_answers_api_key("forbidden-key")
-    assert result == "invalid_answers_api_key"
-
-
-async def test_validate_brave_answers_api_key_http_500_returns_unreachable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Non-200/401/403 Answers status → 'search_api_unreachable'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(500)):
-        result = await handler._validate_brave_answers_api_key("key")
-    assert result == "search_api_unreachable"
-
-
-async def test_validate_brave_answers_api_key_client_error_returns_unreachable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """aiohttp.ClientError during Answers validation → 'search_api_unreachable'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=aiohttp.ClientError("timeout"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-    with patch(_PATCH_BRAVE_SESSION, return_value=session_cm):
-        result = await handler._validate_brave_answers_api_key("key")
-    assert result == "search_api_unreachable"
-
-
-async def test_validate_brave_answers_api_key_unexpected_exception_returns_unknown(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Unexpected exception during Answers validation → 'unknown'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=RuntimeError("boom"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-    with patch(_PATCH_BRAVE_SESSION, return_value=session_cm):
-        result = await handler._validate_brave_answers_api_key("key")
-    assert result == "unknown"
+    assert result == expected
+    assert aioclient_mock.call_count == 1
 
 
 # ---------------------------------------------------------------------------
