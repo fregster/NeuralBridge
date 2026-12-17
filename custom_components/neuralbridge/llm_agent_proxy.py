@@ -510,7 +510,7 @@ class LLMAgentProxy:
             speech_text = truncate_to_first_sentence(speech_text)
 
         # Capture targeted entity IDs for high-stakes checks (per conversation, never shared).
-        targets_raw = response_section.get("data", {}).get("targets", [])
+        targets_raw = response_section.get("data", {}).get("success", [])
         if conv_key := user_input.conversation_id:
             self._local_ha_targets[conv_key] = [
                 t["id"] for t in targets_raw if isinstance(t, dict) and "id" in t

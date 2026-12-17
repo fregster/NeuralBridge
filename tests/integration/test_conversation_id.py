@@ -9,9 +9,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from pytest_homeassistant_custom_component.common import async_mock_service
+
+from custom_components.neuralbridge.const import CONF_HIGH_STAKES_DOMAINS, CONF_HIGH_STAKES_ENABLED
 from custom_components.neuralbridge.languages_loader import get_string
 
-from .agent_configs import OLLAMA_MODEL, OLLAMA_URL, integrated_agent, ollama_agent
+from .agent_configs import OLLAMA_MODEL, OLLAMA_URL, integrated_agent, local_ha_agent, ollama_agent
 from .conversation_client import converse, speech
 
 if TYPE_CHECKING:
@@ -104,3 +107,32 @@ async def test_downstream_agent_keeps_its_own_session(
     assert follow_up_id != first.conversation_id
     assert other_id is None
     assert other.conversation_id != first.conversation_id
+
+
+async def test_pending_high_stakes_action_is_bound_to_its_conversation(
+    hass: HomeAssistant,
+    add_fake_llms: Callable[..., Awaitable[Any]],
+    setup_neuralbridge: Callable[..., Awaitable[Any]],
+) -> None:
+    """Another speaker saying "yes" cannot confirm a pending high-stakes action."""
+    hass.states.async_set("light.kitchen", "off", {"friendly_name": "Kitchen"})
+    async_mock_service(hass, "light", "turn_on")
+    llms = await add_fake_llms("general_llm")
+    llms[LLM].reply = "I am not sure what you mean."
+    await setup_neuralbridge(
+        [local_ha_agent(1, assist_mode=True), integrated_agent(LLM, 2)],
+        {CONF_HIGH_STAKES_ENABLED: True, CONF_HIGH_STAKES_DOMAINS: ["light"]},
+    )
+    confirm_prompt = get_string("en", "responses", "high_stakes_confirmation")
+
+    owner = await converse(hass, "turn on the kitchen")
+    assert speech(owner) == confirm_prompt
+    intruder = await converse(hass, "yes")
+    assert speech(intruder) == "I am not sure what you mean."
+    other_session = await converse(hass, "yes", "someone-else")
+    assert speech(other_session) == "I am not sure what you mean."
+
+    confirmed = await converse(hass, "yes", owner.conversation_id)
+
+    assert speech(confirmed) not in (confirm_prompt, "I am not sure what you mean.")
+    assert confirmed.conversation_id == owner.conversation_id

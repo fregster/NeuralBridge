@@ -172,7 +172,7 @@ async def test_targets_are_kept_per_conversation_only() -> None:
     reply = {
         "response": {
             "speech": {"plain": {"speech": "Unlocked"}},
-            "data": {"targets": [{"id": "lock.front"}]},
+            "data": {"success": [{"type": "entity", "id": "lock.front"}]},
         }
     }
     proxy, _ = _proxy(reply)
