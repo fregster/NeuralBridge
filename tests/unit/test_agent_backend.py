@@ -17,6 +17,7 @@ from custom_components.neuralbridge.agent_backend import (
     OllamaAgentBackend,
     WebSearchAgentBackend,
     _make_result,
+    _process_service_data,
 )
 from custom_components.neuralbridge.const import (
     AGENT_TYPE_INTEGRATED,
@@ -38,7 +39,7 @@ from custom_components.neuralbridge.const import (
 # ---------------------------------------------------------------------------
 
 
-def _make_input(text: str = "Hello", conversation_id: str = "conv-1") -> ConversationInput:
+def _make_input(text: str = "Hello", conversation_id: str | None = "conv-1") -> ConversationInput:
     """Return a minimal ConversationInput."""
     return ConversationInput(
         text=text,
@@ -126,6 +127,26 @@ class TestMakeResult:
         """_make_result accepts None conversation_id."""
         result = _make_result(hass, "Hi", None)
         assert result.conversation_id is None
+
+
+class TestProcessServiceData:
+    """Tests for _process_service_data (conversation.process payload builder)."""
+
+    def test_includes_conversation_id_when_present(self):
+        """A known conversation_id is forwarded to the sub-agent."""
+        data = _process_service_data(_make_input("Hi", "conv-9"), "conversation.llm")
+        assert data == {
+            "text": "Hi",
+            "agent_id": "conversation.llm",
+            "language": "en",
+            "conversation_id": "conv-9",
+        }
+
+    def test_omits_conversation_id_when_none(self):
+        """None is never sent: HA's conversation.process schema rejects it."""
+        data = _process_service_data(_make_input("Hi", None), "conversation.llm")
+        assert "conversation_id" not in data
+        assert data == {"text": "Hi", "agent_id": "conversation.llm", "language": "en"}
 
 
 # ---------------------------------------------------------------------------

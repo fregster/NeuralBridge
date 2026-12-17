@@ -162,6 +162,22 @@ def _make_result(
     return ConversationResult(response=response, conversation_id=conversation_id)
 
 
+def _process_service_data(user_input: ConversationInput, entity_id: str) -> dict[str, Any]:
+    """Build ``conversation.process`` service data, omitting an absent conversation_id.
+
+    HA's service schema rejects ``conversation_id: None``; leaving the key out
+    lets HA start a new conversation instead.
+    """
+    data: dict[str, Any] = {
+        "text": user_input.text,
+        "agent_id": entity_id,
+        "language": user_input.language,
+    }
+    if user_input.conversation_id is not None:
+        data["conversation_id"] = user_input.conversation_id
+    return data
+
+
 # ---------------------------------------------------------------------------
 # Concrete backends
 # ---------------------------------------------------------------------------
@@ -297,12 +313,7 @@ class IntegratedAgentBackend:
             response = await self._hass.services.async_call(
                 CONVERSATION_DOMAIN,
                 "process",
-                {
-                    "text": user_input.text,
-                    "agent_id": entity_id,
-                    "conversation_id": user_input.conversation_id,
-                    "language": user_input.language,
-                },
+                _process_service_data(user_input, entity_id),
                 blocking=True,
                 context=user_input.context,
                 return_response=True,
@@ -372,19 +383,14 @@ class LocalHAAgentBackend:
             current_chat_log,
         )
 
-        entity_id: str | None = agent_config.get(CONF_ENTITY_ID, "conversation.home_assistant")
+        entity_id: str = agent_config.get(CONF_ENTITY_ID, "conversation.home_assistant")
         token = current_chat_log.set(None)
         response: Any = None
         try:
             response = await self._hass.services.async_call(
                 CONVERSATION_DOMAIN,
                 "process",
-                {
-                    "text": user_input.text,
-                    "agent_id": entity_id,
-                    "conversation_id": user_input.conversation_id,
-                    "language": user_input.language,
-                },
+                _process_service_data(user_input, entity_id),
                 blocking=True,
                 context=user_input.context,
                 return_response=True,

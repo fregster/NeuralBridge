@@ -2,8 +2,17 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from homeassistant.components.conversation import ConversationInput
+from homeassistant.core import Context
+
+from custom_components.neuralbridge.const import (
+    AGENT_TYPE_INTEGRATED,
+    CONF_AGENT_TYPE,
+    CONF_ENTITY_ID,
+)
 from custom_components.neuralbridge.llm_agent_proxy import LLMAgentProxy
 
 
@@ -52,3 +61,41 @@ class TestRenderHaContext:
             result = proxy._render_ha_context(prompt)
 
         assert result == prompt
+
+
+class TestProcessIntegratedPayload:
+    """conversation.process payload built by LLMAgentProxy._process_integrated."""
+
+    @staticmethod
+    def _input(conversation_id: str | None) -> ConversationInput:
+        return ConversationInput(
+            text="Hi",
+            context=Context(),
+            conversation_id=conversation_id,
+            device_id=None,
+            language="en",
+            satellite_id=None,
+            agent_id=None,
+        )
+
+    async def _call(self, conversation_id: str | None) -> dict[str, Any]:
+        proxy = _make_proxy()
+        async_call = AsyncMock(
+            return_value={"response": {"speech": {"plain": {"speech": "Hello!"}}}}
+        )
+        proxy._hass.services.async_call = async_call
+        agent_config = {CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED, CONF_ENTITY_ID: "conversation.llm"}
+        with patch.object(proxy._prompt_builder, "build_user_text", return_value="query"):
+            result = await proxy._process_integrated(agent_config, self._input(conversation_id))
+        assert result is not None
+        return dict(async_call.call_args.args[2])
+
+    async def test_forwards_conversation_id_when_present(self) -> None:
+        """A known conversation_id is passed through to the sub-agent."""
+        data = await self._call("conv-1")
+        assert data["conversation_id"] == "conv-1"
+
+    async def test_omits_conversation_id_when_none(self) -> None:
+        """None is never sent: HA's conversation.process schema rejects it."""
+        data = await self._call(None)
+        assert data == {"text": "query", "agent_id": "conversation.llm", "language": "en"}
