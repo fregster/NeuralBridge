@@ -29,8 +29,8 @@ _LOGGER = logging.getLogger(__name__)
 class IntegratedRouterBackend:
     """Routes classification prompts to a HA conversation entity.
 
-    Uses the ``conversation.process`` service with a fresh ``conversation_id``
-    on every call — routing must be stateless.  Returns the first speech text
+    Uses the ``conversation.process`` service without a ``conversation_id``, so
+    HA starts a fresh conversation on every call — routing must be stateless.  Returns the first speech text
     from the response for JSON parsing by the caller.
 
     Responsibility: Bridge between RouterEngine and HA conversation agents.
@@ -76,12 +76,9 @@ class IntegratedRouterBackend:
                 response = await self._hass.services.async_call(
                     CONVERSATION_DOMAIN,
                     "process",
-                    {
-                        "text": prompt,
-                        "agent_id": entity_id,
-                        # Fresh conversation each time — routing must be stateless
-                        "conversation_id": None,
-                    },
+                    # No conversation_id: HA starts a fresh conversation each time, so
+                    # routing stays stateless. Never send None; HA's schema rejects it.
+                    {"text": prompt, "agent_id": entity_id},
                     blocking=True,
                     return_response=True,
                 )

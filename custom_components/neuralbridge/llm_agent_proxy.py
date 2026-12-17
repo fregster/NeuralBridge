@@ -453,17 +453,20 @@ class LLMAgentProxy:
             include_area=False,
             verbosity_as_prefix=True,
         )
+        service_data: dict[str, Any] = {
+            "text": query_text,
+            "agent_id": entity_id,
+            "language": user_input.language,
+        }
+        # Never send conversation_id: None; HA's service schema rejects it.
+        if user_input.conversation_id is not None:
+            service_data["conversation_id"] = user_input.conversation_id
 
         try:
             response = await self._hass.services.async_call(
                 CONVERSATION_DOMAIN,
                 "process",
-                {
-                    "text": query_text,
-                    "agent_id": entity_id,
-                    "conversation_id": user_input.conversation_id,
-                    "language": user_input.language,
-                },
+                service_data,
                 blocking=True,
                 context=user_input.context,
                 return_response=True,
