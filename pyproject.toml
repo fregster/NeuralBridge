@@ -24,6 +24,7 @@ lint = [
     "mypy==2.5.0",
     "codespell>=2.4",
     "pre-commit>=4.7",
+    "reuse>=6.3",
 ]
 test = [
     "pytest>=9.0",
@@ -48,6 +49,11 @@ ha = [
     "gazetteer-matcher==1.1.0",
     # NeuralBridge runtime requirement (manifest.json); detoxify is optional and mocked.
     "better-profanity>=0.7.0",
+]
+# Mutation testing of the pure-logic modules ([tool.mutmut] below); weekly in nightly.yml.
+# Not in `dev`: install with `uv sync --group mutation`.
+mutation = [
+    "mutmut==3.10.0",
 ]
 
 [tool.ruff]
@@ -174,3 +180,82 @@ filterwarnings = [
 ]
 # A hang in async code must fail fast instead of stalling CI. Long runs pass --timeout=0.
 timeout = 30
+
+# --------------------------------------------------------------------------- module size
+# Enforced by tools/check_module_size.py (pre-commit + CI lint job). Files must stay
+# single-focused: hitting a limit means "split by responsibility", never "raise the limit".
+[tool.module-size]
+default = 300
+rules = [
+    { glob = "custom_components/**", max = 300 },
+    { glob = "tests/**", max = 500 },
+    { glob = "tools/**", max = 200 },
+]
+exclude = []
+
+# Ratchet (programme item P0.8): files that were already over budget when the gate was
+# added, with their line count then. A listed file may shrink but never grow; lower its
+# number when it shrinks, and delete the entry once the file is within budget. Never add
+# a file here: split it instead. P6.4 empties this list.
+[tool.module-size.baseline]
+"custom_components/neuralbridge/__init__.py" = 346
+"custom_components/neuralbridge/agent_backend.py" = 497
+"custom_components/neuralbridge/agent_benchmark.py" = 546
+"custom_components/neuralbridge/benchmark_models.py" = 320
+"custom_components/neuralbridge/benchmark_probe_runner.py" = 450
+"custom_components/neuralbridge/config_flow.py" = 2706
+"custom_components/neuralbridge/const/__init__.py" = 478
+"custom_components/neuralbridge/conversation.py" = 553
+"custom_components/neuralbridge/guard_rail.py" = 456
+"custom_components/neuralbridge/llm_agent_proxy.py" = 514
+"custom_components/neuralbridge/ollama_client.py" = 313
+"custom_components/neuralbridge/pipeline_executor.py" = 583
+"custom_components/neuralbridge/preference_analyser.py" = 349
+"custom_components/neuralbridge/preference_memory.py" = 376
+"custom_components/neuralbridge/probes/ollama_probes.py" = 384
+"custom_components/neuralbridge/prompt_builder.py" = 396
+"custom_components/neuralbridge/response_cache.py" = 459
+"custom_components/neuralbridge/router_decision.py" = 426
+"custom_components/neuralbridge/router_engine.py" = 601
+"custom_components/neuralbridge/router_utils.py" = 326
+"custom_components/neuralbridge/sensor.py" = 390
+"tests/unit/test_agent_backend.py" = 577
+"tests/unit/test_agent_benchmark.py" = 2182
+"tests/unit/test_benchmark_host_classifier.py" = 570
+"tests/unit/test_config_flow.py" = 3578
+"tests/unit/test_conversation.py" = 8109
+"tests/unit/test_entity_context.py" = 712
+"tests/unit/test_guard_rail.py" = 1048
+"tests/unit/test_init.py" = 556
+"tests/unit/test_ollama_client.py" = 916
+"tests/unit/test_preference_memory.py" = 524
+"tests/unit/test_response_cache.py" = 688
+"tests/unit/test_sensor.py" = 756
+"tests/unit/test_web_search_client.py" = 1345
+
+# --------------------------------------------------------------------------- codespell
+# Run by pre-commit and the CI lint job. British spellings are correct here (AGENTS.md).
+# hass: Home Assistant's core object. unparseable: accepted variant. re-use/re-uses/
+# re-declares: hyphenated British forms. runn, ans: deliberate test strings.
+# Non-English language files and generated artefacts are skipped.
+[tool.codespell]
+skip = "./.git,./.venv,./htmlcov,./mutants,./.mypy_cache,./.ruff_cache,./.hypothesis,uv.lock,*.log,*/languages/de.yaml,*/languages/es.yaml,*/languages/fr.yaml"
+ignore-words-list = "hass,unparseable,re-use,re-uses,re-declares,runn,ans"
+
+# --------------------------------------------------------------------------- mutmut
+# Mutation testing (weekly in nightly.yml, or `uv sync --group mutation && uv run mutmut
+# run`). Only the pure-logic modules are mutated (programme item P4.5). Coverage, the
+# random order and the per-test timeout are off: mutmut times each mutant itself.
+[tool.mutmut]
+source_paths = ["custom_components/"]
+only_mutate = [
+    "custom_components/neuralbridge/router_decision.py",
+    "custom_components/neuralbridge/router_utils.py",
+    "custom_components/neuralbridge/circuit_breaker.py",
+    "custom_components/neuralbridge/response_cache.py",
+    "custom_components/neuralbridge/session_memory.py",
+]
+pytest_add_cli_args_test_selection = ["tests/unit"]
+# Files outside custom_components/ that the tests read (tests/ is copied by default).
+also_copy = ["hacs.json"]
+pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "--timeout=0"]

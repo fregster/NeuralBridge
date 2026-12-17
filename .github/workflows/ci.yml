@@ -1,59 +1,221 @@
 name: CI
 
+# Every gate a change must pass. Development happens on `dev`; a PR from `dev` to `main`
+# must be green before it merges (decision D3), and release.yml calls this workflow again
+# on the tagged commit. The job `name:` values are the required status checks on `main`:
+# rename a job only together with the branch ruleset.
+
 on:
   push:
     branches: [dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
+  workflow_call:
+
+# Nothing by default; each job grants only what it needs.
+permissions: {}
+
+# A newer push to the same PR or branch supersedes the running checks. The group is
+# prefixed so a call from release.yml never shares a group with its caller.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
-    name: Lint
+    name: lint
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.13"
-          cache: pip
-
-      - name: Install lint tools
-        run: pip install black ruff
-
-      - name: Ruff
-        run: ruff check custom_components tests
-
-      - name: Black
-        run: black --check custom_components tests
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - run: uv sync --frozen
+      - name: Ruff lint
+        run: uv run ruff check --output-format=github .
+      - name: Ruff format
+        run: uv run ruff format --check .
+      - name: Mypy (strict)
+        run: uv run mypy custom_components tools
+      - name: Spelling (codespell)
+        run: uv run codespell
+      - name: Licensing (REUSE)
+        run: uv run reuse lint
+      - name: Module size (single-focus files, baseline ratchet)
+        run: git ls-files '*.py' | xargs uv run python tools/check_module_size.py
 
   test:
-    name: Test
+    name: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.13"
-          cache: pip
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - run: uv sync --frozen
+      # Python 3.14 with the Home Assistant the `ha` group pins in uv.lock. Coverage gates:
+      # 100 % overall (pyproject.toml) and 100 % for the config flow (Quality Scale).
+      - run: uv run pytest
+      - name: Config flow coverage must be 100 %
+        run: uv run coverage report --include='custom_components/neuralbridge/config_flow.py' --fail-under=100
 
-      - name: Install dependencies
+  test-min-ha:
+    name: test-min-ha
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # The oldest Home Assistant we support (decision D1: 2026.3). Bump these together
+    # with hacs.json / manifest.json "homeassistant" when the minimum moves:
+    # - PHCC_VERSION: the pytest-homeassistant-custom-component release that pins the
+    #   newest patch of the minimum HA (0.13.320 pins homeassistant==2026.3.4).
+    # - HASSIL_VERSION, INTENTS_VERSION: the conversation component's requirements in
+    #   that HA (homeassistant/components/conversation/manifest.json at tag 2026.3.4).
+    env:
+      PHCC_VERSION: "0.13.320"
+      HA_SERIES: "2026.3."
+      HASSIL_VERSION: "3.5.0"
+      INTENTS_VERSION: "2026.3.3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - run: uv sync --frozen
+      - name: Install the minimum-HA test harness over the locked environment
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements_test.txt
+          uv pip install \
+            "pytest-homeassistant-custom-component==${PHCC_VERSION}" \
+            "hassil==${HASSIL_VERSION}" \
+            "home-assistant-intents==${INTENTS_VERSION}"
+      - name: Home Assistant must be the minimum series
+        run: |
+          version="$(uv run --no-sync python -c 'from homeassistant.const import __version__; print(__version__)')"
+          echo "Home Assistant ${version}"
+          case "${version}" in
+            "${HA_SERIES}"*) ;;
+            *) echo "::error::expected Home Assistant ${HA_SERIES}x, got ${version}"; exit 1 ;;
+          esac
+      # --no-sync keeps the harness installed above instead of restoring uv.lock.
+      - run: uv run --no-sync pytest
 
-      - name: Type check
-        run: mypy custom_components
-
-      - name: Run tests
-        run: pytest --cov-report=xml
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@v4
-        if: always()
-        continue-on-error: true
+  test-devmode:
+    name: test-devmode
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          file: ./coverage.xml
-          fail_ci_if_error: false
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - run: uv sync --frozen
+      # Python dev mode turns on asyncio debug: never-awaited coroutines, unclosed
+      # transports and non-thread-safe calls become warnings, which pytest makes errors.
+      - name: Tests in Python dev mode
+        env:
+          PYTHONDEVMODE: "1"
+          PYTHONASYNCIODEBUG: "1"
+        run: uv run pytest
+
+  hassfest:
+    name: hassfest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # home-assistant/actions publishes no release tags for hassfest; pin the commit.
+      - uses: home-assistant/actions/hassfest@86d4564712fa02543c808e3a693dd04f9d3f8361 # master 2026-10-26
+
+  hacs:
+    name: hacs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # hacs/action's last tag is from 2022 and its docs point at main; pin the commit.
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main 2026-06-08
+        with:
+          category: integration
+          comment: false
+
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The gitleaks CLI scans the full history with .gitleaks.toml. gitleaks-action is
+      # not used because it breaks on a branch's first push (empty "before" SHA). Keep the
+      # version in step with the pre-commit hook.
+      - name: Scan full history with gitleaks
+        env:
+          GITLEAKS_VERSION: "8.30.0"
+        # Verify the tarball against the release's checksums file before unpacking it.
+        run: |
+          set -euo pipefail
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          sums="gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          dir="$(mktemp -d)"
+          curl -sSfL -o "${dir}/${tarball}" "${base}/${tarball}"
+          curl -sSfL -o "${dir}/${sums}" "${base}/${sums}"
+          grep -F "  ${tarball}" "${dir}/${sums}" > "${dir}/expected.txt"
+          (cd "${dir}" && sha256sum --check --strict expected.txt)
+          tar -xzf "${dir}/${tarball}" -C "${dir}" gitleaks
+          "${dir}/gitleaks" git --redact --no-banner --exit-code 1 .
+
+  workflows:
+    name: workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      # pre-commit only; the hook versions are pinned in .pre-commit-config.yaml.
+      - run: uv sync --frozen --only-group lint
+      - name: Lint workflows (actionlint)
+        run: uv run --no-sync pre-commit run actionlint --all-files
+      # The read-only token turns on zizmor's online audits (impostor commits, known
+      # vulnerable actions).
+      - name: Audit workflows (zizmor)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-sync pre-commit run zizmor --all-files

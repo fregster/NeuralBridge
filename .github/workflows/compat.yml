@@ -1,0 +1,77 @@
+# Supported-HA compatibility (programme item P4.6). Once a week, run the suite against
+# the newest pytest-homeassistant-custom-component (and so the newest Home Assistant)
+# instead of the pin in uv.lock, so an HA API change is noticed before users hit it.
+# On failure, open an issue (or comment on the open one). Not a merge gate.
+name: Compatibility
+
+on:
+  schedule:
+    - cron: "37 2 * * 3" # weekly, Wednesday
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  newest-ha:
+    name: Tests (newest Home Assistant)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      ha-version: ${{ steps.harness.outputs.ha-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - run: uv sync --frozen
+      # The harness pulls in its Home Assistant; the conversation component's
+      # requirements (hassil, home-assistant-intents, ...) come from that HA's own
+      # manifest, which the harness does not install.
+      - name: Install the newest harness and its conversation requirements
+        id: harness
+        run: |
+          set -euo pipefail
+          uv pip install --upgrade pytest-homeassistant-custom-component
+          manifest="$(uv run --no-sync python -c 'import importlib.util, pathlib; spec = importlib.util.find_spec("homeassistant"); print(pathlib.Path(spec.origin).parent / "components/conversation/manifest.json")')"
+          mapfile -t reqs < <(jq -r '.requirements[]' "${manifest}")
+          uv pip install "${reqs[@]}"
+          version="$(uv run --no-sync python -c 'from homeassistant.const import __version__; print(__version__)')"
+          echo "Home Assistant ${version}; conversation requirements: ${reqs[*]}"
+          echo "ha-version=${version}" >> "${GITHUB_OUTPUT}"
+      - run: uv run --no-sync pytest
+
+  report:
+    name: Report failure
+    needs: newest-ha
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # open or comment on the compatibility issue
+    steps:
+      - name: Open or update the compatibility issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HA_VERSION: ${{ needs.newest-ha.outputs.ha-version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Compatibility: tests fail against the newest Home Assistant"
+          body="The weekly compatibility run failed against Home Assistant ${HA_VERSION:-unknown}: ${RUN_URL}"
+          number="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open \
+            --search "in:title \"${title}\"" --json number,title \
+            --jq "map(select(.title == \"${title}\")) | .[0].number // empty")"
+          if [ -n "${number}" ]; then
+            gh issue comment "${number}" --repo "${GITHUB_REPOSITORY}" --body "${body}"
+          else
+            gh issue create --repo "${GITHUB_REPOSITORY}" --title "${title}" --body "${body}"
+          fi

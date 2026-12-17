@@ -1,0 +1,105 @@
+name: Release
+
+# Publishes a GitHub Release, which HACS installs, when a version tag is pushed to a
+# commit on `main` (decision D3; process in docs/RELEASING.md). The tag must equal
+# "v" + custom_components/neuralbridge/manifest.json "version", and every CI gate runs
+# again on the tagged commit before anything is published.
+
+on:
+  push:
+    tags: ["v*"]
+
+# Nothing by default; each job grants only what it needs.
+permissions: {}
+
+# One release per tag at a time, and never cancel one half-way through publishing.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history and branches, to prove the tagged commit is on main.
+          fetch-depth: 0
+      - name: Tag must equal the manifest version
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version custom_components/neuralbridge/manifest.json)"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match manifest.json version ${version}"
+            exit 1
+          fi
+          # SemVer core with an optional PEP 440 pre-release (0.2.0b1, 1.0.0rc2).
+          if ! printf '%s' "${version}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$'; then
+            echo "::error::version ${version} is not X.Y.Z or X.Y.Z{a,b,rc}N"
+            exit 1
+          fi
+          case "${version}" in
+            *a*|*b*|*rc*) prerelease=true ;;
+            *) prerelease=false ;;
+          esac
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
+          echo "Releasing ${version} (pre-release: ${prerelease})"
+      - name: Tagged commit must be on main
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse "${GITHUB_REF}^{commit}")"
+          if ! git merge-base --is-ancestor "${commit}" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} (${commit}) is not on main. Tag a commit on main."
+            exit 1
+          fi
+
+  gates:
+    name: gates
+    permissions:
+      contents: read
+    # The CI workflow at the tagged commit. The local "./" form is the one actionlint
+    # and every runner understand; zizmor's newer "$/" spelling is equivalent.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+
+  publish:
+    name: publish
+    needs: [verify, gates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the GitHub Release and upload the zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # HACS installs the zip's contents into custom_components/neuralbridge/, so the
+      # archive holds the files of that directory at its root.
+      - name: Build neuralbridge.zip
+        run: |
+          set -euo pipefail
+          (cd custom_components/neuralbridge && \
+            zip -r -X "${GITHUB_WORKSPACE}/neuralbridge.zip" . -x '*__pycache__*' '*.pyc')
+          unzip -l neuralbridge.zip
+          test "$(unzip -Z1 neuralbridge.zip manifest.json)" = "manifest.json"
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          args=(--repo "${GITHUB_REPOSITORY}" --verify-tag --generate-notes --title "NeuralBridge ${VERSION}")
+          if [ "${PRERELEASE}" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh release create "${GITHUB_REF_NAME}" neuralbridge.zip "${args[@]}"
