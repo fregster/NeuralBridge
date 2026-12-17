@@ -122,11 +122,11 @@ fall-through to the next agent.
 
 ```python
 class RouterDecision:
-    local_ha: bool          # True = pin to LOCAL_HA agents
-    web_search: bool        # True = route to web-search agent
-    complexity: int         # 0 = block; 1–100 = estimated complexity; -1 = skip routing
-    intent_hint: str | None # "timer", "reminder", "todo", "shopping_list", "announce", or None
-    confidence: str         # "high" (default) or "low" — when "low", flag-promotion is skipped
+    local_ha: bool  # True = pin to LOCAL_HA agents
+    web_search: bool  # True = route to web-search agent
+    complexity: int  # 0 = block; 1–100 = estimated complexity; -1 = skip routing
+    intent_hint: str | None  # "timer", "reminder", "todo", "shopping_list", "announce", or None
+    confidence: str  # "high" (default) or "low" — when "low", flag-promotion is skipped
 ```
 
 Immutable dataclass (uses `__slots__`). Returned by `_classify_with_router()` and
@@ -165,10 +165,10 @@ Fired whenever a guard rail flags content (input or output).
 **Event data:**
 ```python
 {
-    "agent_id": "abc-123",         # Agent that triggered the flag (or "" for input check)
+    "agent_id": "abc-123",  # Agent that triggered the flag (or "" for input check)
     "agent_name": "Llama3 Local",
-    "action": "block",             # "block" | "warn" | "notify_ask"
-    "categories": ["harmful"],     # List of matched categories
+    "action": "block",  # "block" | "warn" | "notify_ask"
+    "categories": ["harmful"],  # List of matched categories
 }
 ```
 

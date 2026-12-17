@@ -136,7 +136,7 @@ class PreferenceMemory(AsyncPersistentStore[dict[str, Any]]):
                 continue
             try:
                 self._entries[key] = _entry_from_dict(entry_dict)
-            except (KeyError, TypeError, ValueError):
+            except KeyError, TypeError, ValueError:
                 _LOGGER.debug("Skipping corrupt preference entry for key: %s", key)
 
     def _serialise(self) -> dict[str, Any]:

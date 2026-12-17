@@ -270,7 +270,7 @@ class NeuralBridgeAgentSensor(SensorEntity):
                         last_ts = datetime.datetime.fromtimestamp(
                             profile.benchmark_timestamp, tz=datetime.timezone.utc
                         ).isoformat()
-                    except (OSError, OverflowError, ValueError):
+                    except OSError, OverflowError, ValueError:
                         last_ts = str(profile.benchmark_timestamp)
 
                 attrs["benchmark"] = {

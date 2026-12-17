@@ -115,7 +115,8 @@ _WEB_SEARCH_DETERMINISTIC_RE: re.Pattern[str] = re.compile(
     r"|\b(?:BBC|CNN|Sky\s+News|ITV\s+News|Reuters|AP\s+News|The\s+Guardian|"
     r"Daily\s+Mail|The\s+Times|Fox\s+News|NBC\s+News|ABC\s+News)\b"
     # Weather for a NAMED external place (bare "weather" without location stays for LOCAL_HA)
-    r"|\bweather\s+(?:in|at|for|near)\b" r"|\b(?:temperature|forecast)\s+(?:in|at|for)\b"
+    r"|\bweather\s+(?:in|at|for|near)\b"
+    r"|\b(?:temperature|forecast)\s+(?:in|at|for)\b"
     # Travel: distance, time, directions
     r"|\bhow\s+(?:far|long)\s+(?:is\s+(?:it\s+)?)?(?:to|from|between)\b"
     r"|\bdistance\s+(?:from|to|between)\b"

@@ -98,8 +98,7 @@ class CircuitBreaker:
             state.tripped = True
             state.trip_time = time.monotonic()
             _LOGGER.warning(
-                "Circuit breaker tripped for agent %s after %d failures; "
-                "will retry in %d seconds",
+                "Circuit breaker tripped for agent %s after %d failures; will retry in %d seconds",
                 agent_id,
                 state.failure_count,
                 self._cooldown,

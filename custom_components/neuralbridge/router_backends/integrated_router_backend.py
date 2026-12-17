@@ -110,5 +110,5 @@ class IntegratedRouterBackend:
         try:
             speech_text = response["response"]["speech"]["plain"]["speech"]
             return str(speech_text) if speech_text else None
-        except (KeyError, TypeError, AttributeError):
+        except KeyError, TypeError, AttributeError:
             return None

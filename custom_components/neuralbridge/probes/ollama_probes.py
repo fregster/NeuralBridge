@@ -321,8 +321,7 @@ OLLAMA_PROBES: list[BenchmarkProbe] = [
             {
                 "role": "user",
                 "content": (
-                    "List exactly 3 facts about outer space, "
-                    "each on a new line starting with '- '."
+                    "List exactly 3 facts about outer space, each on a new line starting with '- '."
                 ),
             }
         ],

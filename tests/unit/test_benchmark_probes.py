@@ -123,6 +123,6 @@ def test_probes_by_dimension_values_are_probe_names() -> None:
 def test_probes_by_dimension_covers_all_probes() -> None:
     """Every probe name appears under its dimension in PROBES_BY_DIMENSION."""
     for probe in BENCHMARK_PROBES:
-        assert probe.name in PROBES_BY_DIMENSION.get(
-            probe.dimension, []
-        ), f"Probe '{probe.name}' missing from PROBES_BY_DIMENSION['{probe.dimension}']"
+        assert probe.name in PROBES_BY_DIMENSION.get(probe.dimension, []), (
+            f"Probe '{probe.name}' missing from PROBES_BY_DIMENSION['{probe.dimension}']"
+        )

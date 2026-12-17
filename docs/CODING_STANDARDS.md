@@ -71,9 +71,9 @@ async def process_agent(
     """Process input with agent."""
     ...
 
+
 # Bad: No type hints
-async def process_agent(config, user_input, timeout=30):
-    ...
+async def process_agent(config, user_input, timeout=30): ...
 ```
 
 ### Docstrings (Required)

@@ -272,9 +272,11 @@ Every function, method, and code path MUST have tests:
        # Act: Call the function
        # Assert: Verify expected results
 
+
    async def test_function_name_error_case(hass, mock_config_entry):
        """Test function handles errors correctly."""
        # Test error handling
+
 
    async def test_function_name_edge_case(hass, mock_config_entry):
        """Test function with edge case input."""
@@ -400,6 +402,7 @@ def process_url(url: str) -> str:
     # Additional validation...
     return url.strip()
 
+
 # Bad: Assumes input is valid
 def process_url(url: str) -> str:
     """Process URL."""
@@ -508,6 +511,7 @@ async def async_process(self, user_input: ConversationInput) -> ConversationResu
 
     return await self._try_processing_agents(agents, user_input)
 
+
 # Bad: One giant function doing everything (100+ lines)
 ```
 
@@ -541,12 +545,17 @@ result = await self.hass.services.async_call(
 
 # Good: Break long strings
 error_message = (
-    "Failed to connect to Ollama at {url}. "
-    "Please check the URL and ensure Ollama is running."
+    "Failed to connect to Ollama at {url}. Please check the URL and ensure Ollama is running."
 )
 
 # Bad: Too long
-result = await self.hass.services.async_call(CONVERSATION_DOMAIN, "process", {"text": user_input.text, "agent_id": entity_id, "conversation_id": user_input.conversation_id}, blocking=True, return_response=True)
+result = await self.hass.services.async_call(
+    CONVERSATION_DOMAIN,
+    "process",
+    {"text": user_input.text, "agent_id": entity_id, "conversation_id": user_input.conversation_id},
+    blocking=True,
+    return_response=True,
+)
 ```
 
 ## Code Style & Formatting
@@ -719,8 +728,7 @@ _LOGGER.debug("All agents failed!")  # Should be WARNING/ERROR
 
 ```python
 # Good: Safe logging
-_LOGGER.debug("Ollama request to %s with model %s",
-              sanitize_url(url), model_name)
+_LOGGER.debug("Ollama request to %s with model %s", sanitize_url(url), model_name)
 
 # Bad: Exposes secrets
 _LOGGER.debug("Ollama request: %s", full_request_with_api_key)
@@ -738,6 +746,7 @@ async def fetch_multiple(urls: list[str]) -> list[str]:
     """Fetch multiple URLs concurrently."""
     tasks = [fetch_one(url) for url in urls]
     return await asyncio.gather(*tasks, return_exceptions=True)
+
 
 # Bad: Sequential when could be parallel
 async def fetch_multiple(urls: list[str]) -> list[str]:
@@ -769,6 +778,7 @@ async def async_will_remove_from_hass(self) -> None:
         await client.close()
     self._ollama_clients.clear()
 
+
 # Bad: No cleanup (leaks resources)
 ```
 
@@ -777,14 +787,13 @@ async def async_will_remove_from_hass(self) -> None:
 ### Config Validation
 ```python
 # Use voluptuous for schema validation
-AGENT_SCHEMA = vol.Schema({
-    vol.Required(CONF_AGENT_NAME): cv.string,
-    vol.Required(CONF_PRIORITY): vol.All(
-        vol.Coerce(int),
-        vol.Range(min=0, max=100)
-    ),
-    vol.Optional(CONF_TIMEOUT, default=30): cv.positive_int,
-})
+AGENT_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_AGENT_NAME): cv.string,
+        vol.Required(CONF_PRIORITY): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+        vol.Optional(CONF_TIMEOUT, default=30): cv.positive_int,
+    }
+)
 ```
 
 ### Entity Lifecycle
@@ -855,7 +864,7 @@ British English spelling rules apply — check carefully:
 
 ```python
 # In NeuralBridgeOptionsFlowHandler
-label = self._s("agent_types", "ollama")          # → "Ollama (External)"
+label = self._s("agent_types", "ollama")  # → "Ollama (External)"
 status = self._s("agent_management", "status_enabled")  # → "✓ Enabled"
 ```
 

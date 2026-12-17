@@ -363,7 +363,7 @@ class BenchmarkProbeRunner:
             try:
                 speech = cast("dict[str, Any]", response)["response"]["speech"]["plain"]["speech"]
                 response_text = str(speech) if speech else ""
-            except (KeyError, TypeError, AttributeError):
+            except KeyError, TypeError, AttributeError:
                 response_text = ""
 
             probe_results[probe.name] = (
