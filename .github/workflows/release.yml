@@ -90,7 +90,7 @@ jobs:
           (cd custom_components/neuralbridge && \
             zip -r -X "${GITHUB_WORKSPACE}/neuralbridge.zip" . -x '*__pycache__*' '*.pyc')
           unzip -l neuralbridge.zip
-          unzip -l neuralbridge.zip | grep -q ' manifest.json$'
+          test "$(unzip -Z1 neuralbridge.zip manifest.json)" = "manifest.json"
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
