@@ -25,6 +25,7 @@ Usage::
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -37,6 +38,9 @@ _LOGGER = logging.getLogger(__name__)
 
 _LANGUAGES_DIR: Path = Path(__file__).parent / "languages"
 _DEFAULT_LANGUAGE: str = "en_gb"
+# A language code names a file stem in _LANGUAGES_DIR. Anything else (path separators,
+# "..", absolute paths) is treated as unknown so it can never select a file elsewhere.
+_LANGUAGE_CODE_RE: re.Pattern[str] = re.compile(r"[a-z0-9_-]{1,32}")
 
 # Module-level caches.
 # _cache maps language_code -> loaded YAML dict.
@@ -56,6 +60,11 @@ def _load_language_file(language_code: str) -> dict[str, Any]:
         Parsed YAML data as a dictionary, or an empty dict if the file is
         missing or cannot be parsed.
     """
+    if not _LANGUAGE_CODE_RE.fullmatch(language_code):
+        _LOGGER.warning(
+            "NeuralBridge: ignoring invalid language code (length %d)", len(language_code)
+        )
+        return {}
     file_path = _LANGUAGES_DIR / f"{language_code}.yaml"
     if not file_path.is_file():
         _LOGGER.warning("NeuralBridge: language file not found: %s", file_path)
