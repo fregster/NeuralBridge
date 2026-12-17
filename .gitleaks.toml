@@ -1,0 +1,23 @@
+# gitleaks configuration: the default rules, plus an allowlist of the fake credentials
+# that tests use on purpose (guard-rail privacy patterns, "API key never logged" checks).
+#
+# Each entry names one exact fake value and only applies under tests/, so a real key
+# anywhere (including tests/) is still caught. Never allowlist a real secret: rotate it
+# and remove it from history instead. Used by the pre-commit hook and the CI secrets job.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake credentials in test inputs and fixtures"
+condition = "AND"
+paths = ['''^tests/''']
+regexes = [
+  # tests/unit/test_web_search_client.py: the API key must never be logged.
+  '''^my-very-secret-api-key-12345$''',
+  # tests/unit/test_guard_rail.py: the security pattern must block an API key.
+  '''^sk_test_1234567890abcdefghijklmnop$''',
+  # tests/fixtures/conversation_samples.py: privacy-pattern samples.
+  '''^EXAMPLE_abcdefghijklmnopqrstuvwxyz$''',
+  '''^eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9$''',
+]
