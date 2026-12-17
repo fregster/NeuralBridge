@@ -27,7 +27,7 @@ from custom_components.neuralbridge.providers.brave_search import BraveSearchPro
 from .fake_llm import FakeLLMEntity, FakeLLMs
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     from homeassistant.core import HomeAssistant
     from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
@@ -87,7 +87,9 @@ async def add_fake_llms(
 
 
 @pytest.fixture
-def direct_http(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> Iterator[None]:
+async def direct_http(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> AsyncIterator[None]:
     """Route NeuralBridge's direct HTTP clients (Ollama, Brave) through ``aioclient_mock``.
 
     ``aioclient_mock`` already fakes HA's shared websession. Until P6.1 makes
@@ -102,6 +104,7 @@ def direct_http(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> Ite
             if hasattr(client_cls, "_get_session"):
                 stack.enter_context(patch.object(client_cls, "_get_session", return_value=session))
         yield
+    await session.close()
 
 
 @pytest.fixture
