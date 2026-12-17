@@ -214,9 +214,9 @@ def _parse_router_response(raw: str) -> RouterDecision | None:
     then parses it.  Returns ``None`` when:
 
     * The response cannot be parsed as JSON.
-    * ``complexity`` is 0 — the router signal to block the request.
+    * ``complexity`` is exactly 0 — the router signal to block the request.
 
-    A ``complexity`` outside 1-100 is clamped to that range (after ruling out 0).
+    Any other ``complexity`` is rounded to the nearest integer and clamped to 1-100.
 
     Args:
         raw: The raw string returned by the Ollama router model.
@@ -260,14 +260,12 @@ def _parse_router_response(raw: str) -> RouterDecision | None:
         _LOGGER.debug("Router response missing required 'complexity' or 'local_ha' field")
         return None
 
-    complexity = int(raw_complexity)
-
-    # complexity == 0 is the router BLOCK signal; preserved for caller to handle
-    if complexity == 0:
+    # Only an exact 0 is the router BLOCK signal; preserved for caller to handle
+    if raw_complexity == 0:
         return RouterDecision(local_ha=False, complexity=0, web_search=False)
 
-    # Clamp to 1-100
-    complexity = max(1, min(100, complexity))
+    # Round, then clamp to 1-100: a fractional 0.4 is a low score, never the block signal
+    complexity = max(1, min(100, round(raw_complexity)))
 
     local_ha = bool(data[ROUTER_RESPONSE_KEY_LOCAL_HA])
     web_search = bool(data.get(ROUTER_RESPONSE_KEY_WEB_SEARCH, False))
