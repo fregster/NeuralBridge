@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Paul Fryer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Licensing map (https://reuse.software, REUSE 3). No file needs its own SPDX header:
+# these annotations cover the whole repository, and `uvx reuse lint` checks it.
+# Where several annotations match a file, the LAST one wins. See docs/LICENSING.md.
+version = 1
+
+# Default: everything in the repository (tests, tools, docs, config, CI, lock file …)
+# is GPL-3.0-or-later.
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Paul Fryer"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The Home Assistant integration itself (code, translations, prompts, brand images)
+# and the HACS manifest are Apache-2.0, so the integration can move into Home
+# Assistant core unchanged.
+[[annotations]]
+path = ["custom_components/**", "hacs.json"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Paul Fryer"
+SPDX-License-Identifier = "Apache-2.0"
