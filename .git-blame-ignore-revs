@@ -1,0 +1,6 @@
+# Bulk formatting commits, skipped by `git blame`.
+# Enable locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub applies this file automatically.)
+
+# style: switch formatter to ruff format (decision D2)
+7c2926d42fb05c82e4f07bedaa3c7d9251f96c74
