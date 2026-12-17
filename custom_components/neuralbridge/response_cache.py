@@ -32,6 +32,25 @@ from typing import Protocol, runtime_checkable
 _MAX_KEY_CHARS = 2_000  # Max chars of input text used as cache key
 _MAX_VALUE_CHARS = 50_000  # Max chars of response text that will be cached
 
+# Prefix that keeps semantic keys out of the exact key space: without it an exact
+# lookup for "the weather" hits the entry stored semantically for "What's the weather?".
+_SEMANTIC_KEY_PREFIX = "semantic\x00"
+
+
+def _digest(text: str) -> str:
+    """Return the hex SHA-256 of *text*.
+
+    ``surrogatepass`` lets lone surrogates (valid in a JSON string, so reachable from
+    the HA API) be hashed instead of raising ``UnicodeEncodeError``.
+    """
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _semantic_key(normalised: str) -> str:
+    """Return the cache key for an already-normalised semantic query."""
+    return _digest(_SEMANTIC_KEY_PREFIX + normalised)
+
+
 # ---------------------------------------------------------------------------
 # Semantic (normalised) key helpers — Feature 9
 # ---------------------------------------------------------------------------
@@ -290,7 +309,7 @@ class ResponseCache:
 
         if normalise:
             norm = _normalise_cache_key(text)
-            key = hashlib.sha256(norm.encode()).hexdigest()
+            key = _semantic_key(norm)
         else:
             key = self._make_key(text)
 
@@ -343,7 +362,7 @@ class ResponseCache:
 
         if normalise:
             norm = _normalise_cache_key(text)
-            key = hashlib.sha256(norm.encode()).hexdigest()
+            key = _semantic_key(norm)
             ttl = self._semantic_ttl
             self._cache[key] = CachedResponse(
                 response_text=response,
@@ -444,7 +463,7 @@ class ResponseCache:
             Hex-encoded SHA-256 digest.
         """
         normalised = text.lower().strip()
-        return hashlib.sha256(normalised.encode()).hexdigest()
+        return _digest(normalised)
 
     def _cleanup(self) -> None:
         """Remove expired entries and enforce max_size by evicting oldest."""
