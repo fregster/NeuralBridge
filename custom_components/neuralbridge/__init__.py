@@ -6,6 +6,11 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import Platform
+from homeassistant.exceptions import (
+    ConfigEntryNotReady,
+    HomeAssistantError,
+    UnsupportedStorageVersionError,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.loader import async_get_integration
 
@@ -101,12 +106,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry)
         inter_probe_delay_seconds=int(inter_probe_delay),
         config_entry=entry,
     )
-    await benchmarker.async_load()
 
     # Feature 15 — Adaptive Preference Learning
     max_entries = int(config.get(CONF_PREFERENCE_MAX_ENTRIES, DEFAULT_PREFERENCE_MAX_ENTRIES))
     preference_memory = PreferenceMemory(hass, entry.entry_id, max_entries=max_entries)
-    await preference_memory.async_load()
+    await _async_load_stores(benchmarker, preference_memory)
 
     integration = await async_get_integration(hass, DOMAIN)
     entry.runtime_data = NeuralBridgeData(
@@ -138,6 +142,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
     return True
+
+
+async def _async_load_stores(*stores: AgentBenchmarker | PreferenceMemory) -> None:
+    """Load the persistent stores, or report a transient storage failure.
+
+    Home Assistant itself recovers from corrupt store files (it renames them and
+    starts empty), so an error reaching here is an I/O failure that a retry can
+    fix.  A store written by a newer NeuralBridge is not transient and still
+    fails the setup.
+
+    Raises:
+        ConfigEntryNotReady: When a store cannot be read; HA retries the setup.
+    """
+    try:
+        for store in stores:
+            await store.async_load()
+    except UnsupportedStorageVersionError:
+        raise
+    except HomeAssistantError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN, translation_key="storage_unavailable"
+        ) from err
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry) -> bool:
