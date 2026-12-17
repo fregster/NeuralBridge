@@ -193,8 +193,8 @@ class PipelineExecutor:
         det_decision = _deterministic_classify(user_input.text)
         if det_decision is not None:
             _LOGGER.debug(
-                "Deterministic pre-router: web_search=True for %r",
-                user_input.text[:80],
+                "Deterministic pre-router: web_search=True (%d chars)",
+                len(user_input.text),
             )
             processing_agents = _apply_router_decision(det_decision, processing_agents)
         elif router_agents:
