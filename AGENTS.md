@@ -68,7 +68,7 @@ Branch model (decision D3): work on `dev` (directly for small changes, or a bran
 programme item with a PR into `dev`); `main` only moves through a PR from `dev` that passes
 every required check; releases are tags on `main`. Details: [docs/RELEASING.md](docs/RELEASING.md).
 
-Thresholds: 100 % coverage, mypy `--strict`, ruff complexity ≤ 15, line length 100.
+Thresholds: 100 % line **and branch** coverage, mypy `--strict`, ruff complexity ≤ 15, line length 100.
 
 **Module-size ratchet** (`tools/check_module_size.py`, `[tool.module-size]` in
 `pyproject.toml`): 300 lines for `custom_components/`, 500 for `tests/`, 200 for `tools/`.
@@ -98,13 +98,14 @@ then tried until one succeeds.
 ## Architecture map
 
 ```
-conversation.py  NeuralBridgeAgent (ConversationEntity): async_process → _compute_result
+conversation.py  NeuralBridgeAgent (ConversationEntity): _async_handle_message → _compute_result
   ├─ guard_rail.py (+ _action_handler, _cache, _types, toxicity_checker, ai_safety_checker)
   ├─ confirmation_flows.py, high_stakes_handler.py, preference_confirmation_handler.py
   ├─ router_engine.py → router_backends/{integrated,ollama}_router_backend.py
   │                   → router_decision.py (parse untrusted LLM JSON), router_utils.py
   ├─ pipeline_executor.py → agent_retry_engine.py → agent_backend.py
   │       ├─ llm_agent_proxy.py, ollama_client.py, web_search_client.py → providers/brave_*
+  │       ├─ conversation_response.py (error replies), downstream_sessions.py (per-agent ids)
   │       └─ circuit_breaker.py, response_cache.py, session_memory.py, statistics.py
   ├─ fragment_processor.py (compound commands), prompt_builder.py, entity_context.py
   └─ preference_memory.py / preference_analyser.py (adaptive learning, F15)
@@ -155,6 +156,11 @@ constructor or a small Protocol (P4.1).
 - `conversation.process` payloads: **omit** optional keys; never send `None` (current HA
   rejects `conversation_id: None`, which caused a production bug).
 - A HA conversation response with `response_type == "error"` is a failure, never an answer.
+  Use the helpers in `conversation_response.py`.
+- Conversation ids: HA's base `async_process` opens the chat session, so every turn has a real
+  id (`chat_log.conversation_id`). Never fall back to a shared key such as `"default"`; refuse
+  instead. Never forward NeuralBridge's id to a routed agent: `downstream_sessions.py` keeps
+  each agent's own id.
 - `manifest.json` must not contain `homeassistant` (hassfest rejects it for custom
   integrations); the minimum HA lives in `hacs.json` only.
 

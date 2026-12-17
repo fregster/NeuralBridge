@@ -82,11 +82,34 @@ The suite grew from 1,394 to about 1,980 tests.
 | Bare announce trigger broadcast the trigger word | focused tests | Low |
 | Response cache raised on lone surrogates; exact and semantic keys collided | property tests | Medium |
 
-**Found, being fixed in Wave 2:** an agent's error response was spoken as its answer (no
-failover) (G); new conversations got no `conversation_id`, so pending confirmations shared a
-`"default"` key across speakers (H, security); fractional router complexity read as block;
-circuit breaker "half-open" not implemented; strict probe matching; silent compound-command
-truncation; the last partial branches before the branch-coverage gate (I).
+### 2026-12-17: Wave 2 (agents G, H, I) and release 0.2.0b1
+
+| Bug | Fix | Severity |
+|---|---|---|
+| An HA agent's error reply was spoken as the answer (no failover) | `conversation_response.py`; error replies count as failures (G) | High |
+| New conversations got no id; pending confirmations shared a `"default"` key, so one speaker could confirm another's high-stakes action | `_async_handle_message` with HA chat sessions; confirmations keyed by conversation; `downstream_sessions.py` gives each routed agent its own session (H) | Security |
+| High-stakes detection read `data["targets"]`, which HA never sends, so it never fired | read `data["success"]` (H) | High |
+| Fractional router complexity (0.5) read as block | only an exact 0 blocks (I) | Medium |
+| Circuit breaker had no half-open state | one trial call after cooldown; a failure re-opens it (I) | Medium |
+| Probe matching too strict on punctuation, too loose on numbers | `benchmark_probe_eval.py` (I) | Low |
+| Compound commands over 3 parts silently dropped | the reply says so (I) | Low |
+| Pre-router debug log wrote user text | logs the length only | Privacy |
+
+Branch coverage is at 100 % and enforced (`branch = true`). The suite has 2,134 tests and no
+expected failures. CI on `dev` is green on both HA legs.
+
+**Open findings for the maintainer (not fixed):**
+
+1. **High-stakes confirmation does not stop the action** (security, needs a design
+   decision). The routed HA agent has already carried out the command before NeuralBridge
+   asks; "yes" only releases the spoken reply. A real fix must decide before execution
+   (e.g. route high-stakes intents through a confirm-first path).
+2. `_pending_preference_suggestions` has no size limit or expiry.
+3. In the Assist pipeline the shared chat log can hold both the routed agent's and
+   NeuralBridge's assistant entries; unsetting `current_chat_log` limits but does not
+   remove this.
+4. `DEFAULT_HIGH_STAKES_DOMAINS` and `DEFAULT_ANNOUNCE_MEDIA_PLAYERS` are mutable lists
+   marked `Final`.
 
 **Mutation baseline (mutmut, 5 pure-logic modules):** 747 mutants, 551 killed, 191 survived,
 5 timeouts: **74 % killed**. Target: 90 % before 1.0.
@@ -105,7 +128,7 @@ users run.
 | P0.5 | **pre-commit = CI, locally**: align hook versions with the lock file; add mypy (local hook through `uv run`), gitleaks, codespell, actionlint, zizmor, `check-added-large-files`, `detect-private-key`. Add a **pre-push** stage that runs the fast unit tests. Reinstall the hooks on Python 3.14 (D1). | `pre-commit run --all-files` and `pre-commit run --hook-stage pre-push` both pass. `.git/hooks/pre-commit` no longer points at Python 3.12. | S | ☑ |
 | P0.6 | **Test isolation and warnings**: fix the 2 tests that open real sockets on the current harness. Remove stray `@pytest.mark.asyncio` marks and fix the never-awaited `AsyncMock`. Set `filterwarnings = ["error"]`. Add `pytest-timeout` and `pytest-randomly`. | 0 warnings. The suite passes on the current HA with random ordering. | S | ☑ (2026-12-17) |
 | P0.7 | **Supply chain**: Dependabot (actions, uv, pre-commit; weekly; 7-day cooldown), CodeQL (weekly + PR), OSV-Scanner over `uv.lock` (daily + PR). | Three workflows green. The Security tab gets results. | S | ☑ |
-| P0.8 | **Gate thresholds**: branch coverage on, `fail_under = 100`. Separate 100 % check on `config_flow.py`. Add a module-size gate (`tools/check_module_size.py` from Pyronix) **with a baseline allow-list of today's oversized files, as a ratchet**: lists only shrink. Tighten complexity to 10 the same way. | Gates pass. Adding lines to an allow-listed file over its baseline fails. | M | ◐ module-size ratchet live; branch-coverage gate pending |
+| P0.8 | **Gate thresholds**: branch coverage on, `fail_under = 100`. Separate 100 % check on `config_flow.py`. Add a module-size gate (`tools/check_module_size.py` from Pyronix) **with a baseline allow-list of today's oversized files, as a ratchet**: lists only shrink. Tighten complexity to 10 the same way. | Gates pass. Adding lines to an allow-listed file over its baseline fails. | M | ☑ module-size ratchet and branch coverage at 100 % (complexity 10 still to tighten) |
 
 ## Phase 1: Release pipeline and Marketplace listing (≈ 1 week, needs Phase 0)
 
@@ -114,7 +137,7 @@ users run.
 | P1.1 | **Manifest and HACS metadata**: `codeowners: ["@fregster"]`; fix the `documentation` and `issue_tracker` URLs; add `integration_type: "service"` and `loggers`; drop `aiohttp` from `requirements` (HA core provides it); pin `better-profanity`; `single_config_entry: true`. In `hacs.json`, remove `filename` or set `zip_release: true` (see P1.3), and set `homeassistant` per D1. | hassfest + HACS action green. | S | ☑ |
 | P1.2 | **Brand assets**: `custom_components/neuralbridge/brand/icon.png` (256²), `icon@2x.png` (512²), plus dark and logo variants if available. Original artwork, no HA branding. | HACS "brands" check passes. The icon shows in HA 2026.3+. | S | ☑ |
 | P1.3 | **Release workflow** (`release.yml`, triggered by a `v*` tag): check the tag equals `manifest.json` `version`; run the full gate set; build `neuralbridge.zip` from `custom_components/neuralbridge/`; create a **GitHub Release** with generated notes and the zip attached. Pre-release when the tag has `-beta`/`-rc`. Least privilege (`contents: write` only on the publish job). | A dry run on a fork, then a real `v0.2.0b1` pre-release. The tag/version mismatch path is tested and fails. | M | ☑ |
-| P1.4 | **Repository metadata**: topics (`home-assistant`, `hacs`, `hacs-integration`, `homeassistant-custom-component`, `conversation-agent`, `llm`, `ollama`, `assist`); short description. | `gh repo view` shows them. | XS | ☐ |
+| P1.4 | **Repository metadata**: topics (`home-assistant`, `hacs`, `hacs-integration`, `homeassistant-custom-component`, `conversation-agent`, `llm`, `ollama`, `assist`); short description. | `gh repo view` shows them. | XS | ☑ (2026-12-17; manifest category `ai_voice`) |
 | P1.5 | **Changelog and versioning policy**: `docs/CHANGELOG.md` (Keep a Changelog), SemVer, and the release notes template in `docs/RELEASING.md`. | The first release has a changelog entry. | XS | ☑ |
 | P1.6 | **First stable release and HACS default submission**: after a beta soak on the dev host, release `v0.2.0` and open the PR to `hacs/default` (`integration` file, alphabetical). | All `hacs/default` automated checks pass. (Review can take months, which is outside our control.) | S | ☐ |
 
@@ -192,8 +215,8 @@ Phase 0 gates are live, so new features are built to the new standard.
 
 | Phase | Items | Done |
 |---|---|---|
-| 0 Gates | 8 | 6 (+1 partial) |
-| 1 Release | 6 | 4 |
+| 0 Gates | 8 | 7 |
+| 1 Release | 6 | 5 |
 | 2 Bronze | 7 | 6 (+1 partial) |
 | 3 Silver | 6 | 5 |
 | 4 Tests | 7 | 3 (+2 partial) |
