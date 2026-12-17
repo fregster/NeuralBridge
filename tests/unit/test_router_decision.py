@@ -139,6 +139,21 @@ class TestParseRouterResponseFences:
         raw = '```json\n{"local_ha": true, "complexity": 10}\n```'
         assert _parse_router_response(raw) == RouterDecision(True, 10)
 
+    @pytest.mark.parametrize("separator", ["\x85", "\u2028", "\u2029", "\x0b", "\x1c"])
+    def test_fenced_reply_with_unicode_line_separator_in_a_string(self, separator: str) -> None:
+        """Regression: splitlines() broke these inside JSON strings, so parsing failed."""
+        body = json.dumps(
+            {"local_ha": False, "complexity": 1, "relevant_sensors": [f"a{separator}b"]},
+            ensure_ascii=False,
+        )
+        decision = _parse_router_response(f"```json\n{body}\n```")
+        assert decision is not None
+        assert decision.relevant_sensors == (f"a{separator}b",)
+
+    def test_fenced_with_crlf_line_endings(self) -> None:
+        raw = '```json\r\n{"local_ha": true, "complexity": 10}\r\n```\r\n'
+        assert _parse_router_response(raw) == RouterDecision(True, 10)
+
     def test_fenced_without_closing_fence(self) -> None:
         """A truncated reply (no closing fence) is still parsed."""
         raw = '```json\n{"local_ha": false, "complexity": 30}'

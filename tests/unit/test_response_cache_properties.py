@@ -59,8 +59,15 @@ def test_normalise_never_raises_and_is_clean(text: str) -> None:
 
 
 @given(_queries)
+@example("ß")
 def test_normalise_is_case_insensitive(text: str) -> None:
-    assert _normalise_cache_key(text.upper()) == _normalise_cache_key(text.lower())
+    """Case folding is str.lower(): text and its lower-case form always share a key.
+
+    Upper-casing is only compared where it round-trips ("ß".upper() is "SS").
+    """
+    assert _normalise_cache_key(text) == _normalise_cache_key(text.lower())
+    if text.upper().lower() == text.lower():
+        assert _normalise_cache_key(text.upper()) == _normalise_cache_key(text.lower())
 
 
 @given(_queries, _ws, _ws)

@@ -227,7 +227,9 @@ def _parse_router_response(raw: str) -> RouterDecision | None:
     # Strip markdown code fences (```json ... ``` or ``` ... ```)
     text = raw.strip()
     if text.startswith("```"):
-        lines = text.splitlines()
+        # Split on "\n" only: splitlines() also breaks on U+0085, U+2028 etc., and
+        # rejoining with "\n" would put raw newlines inside JSON strings.
+        lines = text.split("\n")
         # Remove opening fence
         lines = lines[1:]
         # Remove closing fence if present

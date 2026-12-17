@@ -172,6 +172,7 @@ def _to_router_json(decision: RouterDecision) -> str:
 
 
 @given(_valid_decisions, st.sampled_from(["plain", "fenced", "prose"]))
+@example(RouterDecision(local_ha=False, complexity=1, relevant_sensors=("\x85",)), "fenced")
 def test_valid_decision_round_trips(decision: RouterDecision, wrapping: str) -> None:
     body = _to_router_json(decision)
     raw = {
