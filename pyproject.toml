@@ -24,6 +24,7 @@ lint = [
     "mypy==2.5.0",
     "codespell>=2.4",
     "pre-commit>=4.7",
+    "reuse>=6.3",
 ]
 test = [
     "pytest>=9.0",
@@ -48,6 +49,11 @@ ha = [
     "gazetteer-matcher==1.1.0",
     # NeuralBridge runtime requirement (manifest.json); detoxify is optional and mocked.
     "better-profanity>=0.7.0",
+]
+# Mutation testing of the pure-logic modules ([tool.mutmut] below); weekly in nightly.yml.
+# Not in `dev`: install with `uv sync --group mutation`.
+mutation = [
+    "mutmut==3.10.0",
 ]
 
 [tool.ruff]
@@ -174,3 +180,29 @@ filterwarnings = [
 ]
 # A hang in async code must fail fast instead of stalling CI. Long runs pass --timeout=0.
 timeout = 30
+
+
+# --------------------------------------------------------------------------- codespell
+# Run by pre-commit and the CI lint job. British spellings are correct here (AGENTS.md).
+# hass: Home Assistant's core object. unparseable: accepted variant. re-use/re-uses/
+# re-declares: hyphenated British forms. runn, ans: deliberate test strings.
+# Non-English language files and generated artefacts are skipped.
+[tool.codespell]
+skip = "./.git,./.venv,./htmlcov,./mutants,./.mypy_cache,./.ruff_cache,./.hypothesis,uv.lock,*.log,*/languages/de.yaml,*/languages/es.yaml,*/languages/fr.yaml"
+ignore-words-list = "hass,unparseable,re-use,re-uses,re-declares,runn,ans"
+
+# --------------------------------------------------------------------------- mutmut
+# Mutation testing (weekly in nightly.yml, or `uv sync --group mutation && uv run mutmut
+# run`). Only the pure-logic modules are mutated (programme item P4.5). Coverage, the
+# random order and the per-test timeout are off: mutmut times each mutant itself.
+[tool.mutmut]
+source_paths = ["custom_components/"]
+only_mutate = [
+    "custom_components/neuralbridge/router_decision.py",
+    "custom_components/neuralbridge/router_utils.py",
+    "custom_components/neuralbridge/circuit_breaker.py",
+    "custom_components/neuralbridge/response_cache.py",
+    "custom_components/neuralbridge/session_memory.py",
+]
+pytest_add_cli_args_test_selection = ["tests/unit"]
+pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "--timeout=0"]
