@@ -8,14 +8,14 @@ and AI agents alike, is [AGENTS.md](../AGENTS.md).
 ```bash
 git clone https://github.com/fregster/NeuralBridge.git
 cd NeuralBridge
-uv venv --python 3.13 .venv                       # or: python3.13 -m venv .venv
-uv pip install --python .venv/bin/python -r requirements_test.txt
-.venv/bin/python -m pre_commit install
-make check                                        # must be green before you start
+uv sync                    # Python 3.14 venv in .venv, exactly as pinned in uv.lock
+uv run pre-commit install
+make check                 # must be green before you start
 ```
 
-Use `make` targets (or `.venv/bin/python -m <tool>`), never the system `pytest`/`ruff`/`black`/
-`mypy`. The pinned Home Assistant test harness only works inside the project venv.
+Use `make` targets (or `uv run <tool>`), never the system `pytest`/`ruff`/`mypy`. The pinned
+Home Assistant test harness only works inside the project venv. Python 3.14 is the only
+supported version.
 
 ## Make a change
 

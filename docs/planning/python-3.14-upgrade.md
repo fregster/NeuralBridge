@@ -1,5 +1,10 @@
 # Python 3.14 Upgrade Planning
 
+> **Superseded (2026-12-17) by decision D1** in
+> [platinum-programme.md](platinum-programme.md): NeuralBridge supports **Python 3.14 only** with
+> a minimum of **HA 2026.3**, tested against HA 2026.10.4 (programme items P0.2 and P0.6). Python
+> 3.13 support is dropped. This document is kept for history; do not plan from it.
+
 **Target HA release:** 2026.3 (est. ~March 2026)
 **Python version change:** 3.13 → 3.14
 **Document created:** 2026-02-26

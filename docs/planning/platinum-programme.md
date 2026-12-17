@@ -33,14 +33,14 @@ Platinum. Copy its patterns; do not edit it.
 
 ## Decisions needed from the maintainer
 
-| ID | Decision | Recommendation | Why |
-|---|---|---|---|
-| D1 | Minimum HA and Python | **HA 2026.3+, Python 3.14 only** | Nothing has been released, so no users are stranded. HA dropped 3.13 in 2026.3. Brand images in `brand/` need 2026.3+. One harness instead of two. (Pyronix supports both; that costs a second pinned harness and a 3.13 `conftest` shim.) |
-| D2 | Formatter | **Ruff format at line length 100** | One tool, matches Pyronix, 100 keeps the diff small. Black then leaves the toolchain. |
-| D3 | Branch model | **Trunk: feature branch → PR → `main`; retire `dev`** | `dev` is 20 commits ahead and has never merged. Required checks only protect what goes through PRs. |
-| D4 | Licence | Keep GPL-3.0 for HACS; **switch `custom_components/` to Apache-2.0 only if HA core is a goal** | HACS accepts GPL. HA core needs Apache-2.0. Pyronix splits its licences this way. |
-| D5 | `detoxify` (about 200 MB with torch) | **Keep optional, document as unsupported on HA OS** | It cannot be installed on most HA installs. It is mocked in tests. |
-| D6 | Two i18n systems | **Move UI strings to HA `translations/`; keep `languages/` only for spoken responses** | HA's Gold translation rules only count `strings.json`/`translations/`. |
+| ID | Decision | Recommendation | Why | Decided |
+|---|---|---|---|---|
+| D1 | Minimum HA and Python | **HA 2026.3+, Python 3.14 only** | Nothing has been released, so no users are stranded. HA dropped 3.13 in 2026.3. Brand images in `brand/` need 2026.3+. One harness instead of two. (Pyronix supports both; that costs a second pinned harness and a 3.13 `conftest` shim.) | **Yes** (2026-12-17): as recommended. Harness HA 2026.10.4 (P0.2). |
+| D2 | Formatter | **Ruff format at line length 100** | One tool, matches Pyronix, 100 keeps the diff small. Black then leaves the toolchain. | **Yes** (2026-12-17): as recommended. |
+| D3 | Branch model | **Trunk: feature branch → PR → `main`; retire `dev`** | `dev` is 20 commits ahead and has never merged. Required checks only protect what goes through PRs. | Open |
+| D4 | Licence | Keep GPL-3.0 for HACS; **switch `custom_components/` to Apache-2.0 only if HA core is a goal** | HACS accepts GPL. HA core needs Apache-2.0. Pyronix splits its licences this way. | Open |
+| D5 | `detoxify` (about 200 MB with torch) | **Keep optional, document as unsupported on HA OS** | It cannot be installed on most HA installs. It is mocked in tests. | Open |
+| D6 | Two i18n systems | **Move UI strings to HA `translations/`; keep `languages/` only for spoken responses** | HA's Gold translation rules only count `strings.json`/`translations/`. | Open |
 
 ---
 
@@ -65,11 +65,11 @@ users run.
 | ID | Item | Acceptance criteria | Size | Status |
 |---|---|---|---|---|
 | P0.1 | **Fix the production router bug**: stop sending `conversation_id: None` to `conversation.process` (integrated router backend); check the 3 other call sites | A test that calls the **real** `conversation.process` service (unmocked `hass` with the `conversation` component set up) fails before the fix and passes after. The HA log on the dev host shows no `string value is None at 'conversation_id'` after deploy. | S | ☐ |
-| P0.2 | **Move to `uv` + `pyproject` dependency groups + `uv.lock`** (lint / test / ha groups as in Pyronix). Pin `pytest-homeassistant-custom-component` per D1. Delete `requirements_test.txt` and `pytest.ini` (config moves into `pyproject`). Update `Makefile` targets to `uv run`. | `uv sync --frozen && uv run pytest` passes from a fresh clone. Dependabot ignores the HA pin (bumped by hand). | M | ☐ |
+| P0.2 | **Move to `uv` + `pyproject` dependency groups + `uv.lock`** (lint / test / ha groups as in Pyronix). Pin `pytest-homeassistant-custom-component` per D1. Delete `requirements_test.txt` and `pytest.ini` (config moves into `pyproject`). Update `Makefile` targets to `uv run`. | `uv sync --frozen && uv run pytest` passes from a fresh clone. Dependabot ignores the HA pin (bumped by hand). | M | ☑ (2026-12-17; the Dependabot ignore lands with P0.7) |
 | P0.3 | **Rewrite CI** on the Pyronix model: `permissions: {}`, concurrency, actions pinned by SHA, `persist-credentials: false`. Jobs: lint (ruff, format, mypy, codespell), tests (with the D1 matrix), **hassfest and HACS on every PR**, gitleaks over full history, actionlint + zizmor, and a `PYTHONDEVMODE` asyncio-debug test job. | Every job runs on PRs to `main`. A deliberate lint error, test failure or leaked fake secret each turns the run red. | M | ☐ |
 | P0.4 | **Required status checks on `main`**: add every P0.3 job to the "Protect Main" ruleset. Apply D3. | A PR with a failing job cannot be merged (proved with a throwaway PR). | S | ☐ |
 | P0.5 | **pre-commit = CI, locally**: align hook versions with the lock file; add mypy (local hook through `uv run`), gitleaks, codespell, actionlint, zizmor, `check-added-large-files`, `detect-private-key`. Add a **pre-push** stage that runs the fast unit tests. Reinstall the hooks on Python 3.14 (D1). | `pre-commit run --all-files` and `pre-commit run --hook-stage pre-push` both pass. `.git/hooks/pre-commit` no longer points at Python 3.12. | S | ☐ |
-| P0.6 | **Test isolation and warnings**: fix the 2 tests that open real sockets on the current harness. Remove stray `@pytest.mark.asyncio` marks and fix the never-awaited `AsyncMock`. Set `filterwarnings = ["error"]`. Add `pytest-timeout` and `pytest-randomly`. | 0 warnings. The suite passes on the current HA with random ordering. | S | ☐ |
+| P0.6 | **Test isolation and warnings**: fix the 2 tests that open real sockets on the current harness. Remove stray `@pytest.mark.asyncio` marks and fix the never-awaited `AsyncMock`. Set `filterwarnings = ["error"]`. Add `pytest-timeout` and `pytest-randomly`. | 0 warnings. The suite passes on the current HA with random ordering. | S | ☑ (2026-12-17) |
 | P0.7 | **Supply chain**: Dependabot (actions, uv, pre-commit; weekly; 7-day cooldown), CodeQL (weekly + PR), OSV-Scanner over `uv.lock` (daily + PR). | Three workflows green. The Security tab gets results. | S | ☐ |
 | P0.8 | **Gate thresholds**: branch coverage on, `fail_under = 100`. Separate 100 % check on `config_flow.py`. Add a module-size gate (`tools/check_module_size.py` from Pyronix) **with a baseline allow-list of today's oversized files, as a ratchet**: lists only shrink. Tighten complexity to 10 the same way. | Gates pass. Adding lines to an allow-listed file over its baseline fails. | M | ☐ |
 
@@ -158,7 +158,7 @@ Phase 0 gates are live, so new features are built to the new standard.
 
 | Phase | Items | Done |
 |---|---|---|
-| 0 Gates | 8 | 0 |
+| 0 Gates | 8 | 2 |
 | 1 Release | 6 | 0 |
 | 2 Bronze | 7 | 1 |
 | 3 Silver | 6 | 0 |

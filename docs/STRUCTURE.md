@@ -146,9 +146,8 @@ NeuralBridge/
 ├── LICENSE
 ├── README.md                        Project overview (root — required by HACS/GitHub)
 ├── hacs.json                        HACS metadata
-├── pytest.ini                       Pytest configuration
-├── pyproject.toml                   Black / Ruff / Mypy configuration
-└── requirements_test.txt            Testing dependencies
+├── pyproject.toml                   uv dependency groups; Ruff / Mypy / Pytest configuration
+└── uv.lock                          Locked development environment (uv sync)
 ```
 
 ## Key Directories

@@ -20,7 +20,7 @@ release to the Marketplace, and reach HA Quality Scale Platinum. Rule status is 
 The baseline findings are in
 [docs/planning/2026-12-quality-review.md](docs/planning/2026-12-quality-review.md).
 **Pick work from the programme by item ID.** Do not start an item that depends on an open
-decision (D1–D6); ask the maintainer.
+decision (D3–D6; D1 and D2 are decided); ask the maintainer.
 
 This repository is its own git repo inside a parent folder of other repos. **Change only this
 repository.** Sibling repos (e.g. `ha-pyronix-intergration`, which is the reference for gates,
@@ -29,29 +29,35 @@ release and Quality Scale patterns) may be *read* for examples, never edited.
 ## Quick start
 
 ```bash
-# Python 3.13 venv + pinned HA 2026.2.3 test harness (until programme item P0.2 moves to uv)
-uv venv --python 3.13 .venv
-uv pip install --python .venv/bin/python -r requirements_test.txt
-make check        # lint → format-check → mypy → pytest (100 % coverage). Must be green.
+uv sync                     # Python 3.14 venv in .venv from uv.lock (pinned HA 2026.10.4 harness)
+uv run pre-commit install   # once per clone
+make check                  # ruff check → ruff format --check → mypy → pytest (100 %). Must be green.
 ```
 
-- **Always use `make <target>` or `.venv/bin/python -m <tool>`.** Never run bare `pytest`,
-  `python3`, `ruff`, `black` or `mypy`; the system Python may be another version with an
-  incompatible `homeassistant`.
+- **Always use `make <target>` or `uv run <tool>`.** Never run bare `pytest`, `python3`, `ruff`
+  or `mypy`; the system Python may be another version with an incompatible `homeassistant`.
 - `make lint` first while iterating (fast), then `make check` before you hand work back.
-- **Python and HA versions:** the test venv is Python 3.13 with HA **2026.2.3**, the last HA on
-  3.13. **Production runs HA 2026.12 on Python 3.14**, and HA dropped 3.13 in 2026.3. Write code
-  that works on both, and do not use HA APIs newer than 2026.2 until decision D1 is made.
-  (Older docs saying "3.13 is the only supported runtime" are out of date.)
-- `requirements_test.txt` is fully pinned on purpose. `hassil` and `home-assistant-intents` must
-  match `homeassistant/package_constraints.txt` for the pinned HA, or every module importing
-  `homeassistant.components.conversation` fails to collect.
+- **Python and HA versions (decision D1):** **Python 3.14 only**; Python 3.13 is not supported.
+  The **minimum HA is 2026.3**; the test harness is HA **2026.10.4**
+  (`pytest-homeassistant-custom-component==0.13.375`); **production runs HA 2026.12**. Do not
+  use HA APIs newer than 2026.3. (Older docs mentioning Python 3.13 or HA 2026.2 are out of
+  date.)
+- The `ha` dependency group in `pyproject.toml` is pinned exactly on purpose and bumped by hand,
+  never floated. `hassil`, `home-assistant-intents` and `gazetteer-matcher` must match
+  `homeassistant/components/conversation/manifest.json` and `package_constraints.txt` for the
+  pinned HA, or every module importing `homeassistant.components.conversation` fails to collect.
+- HA 2026.10+ aliases `voluptuous` to probatio at runtime. Keep importing `voluptuous` (HA 2026.3
+  has no probatio); mypy treats it as untyped (see the override in `pyproject.toml`).
+- Formatter is **Ruff format** (decision D2), line length 100. Black is no longer used.
+- pytest runs with `filterwarnings = ["error"]`, random test order (`pytest-randomly`) and a 30 s
+  per-test timeout. Fix a warning at its source; only Home Assistant's own warnings may get a
+  narrowly scoped ignore with a comment.
 
 ## Gates (what currently blocks you)
 
 | Stage | Runs | Status |
 |---|---|---|
-| Commit | pre-commit: black, ruff `--fix`, whitespace, YAML/JSON | Partial: no mypy, tests or secret scan (P0.5) |
+| Commit | pre-commit: ruff `--fix`, ruff format, whitespace, YAML/JSON | Partial: no mypy, tests or secret scan (P0.5) |
 | Pre-push | none | Planned (P0.5) |
 | PR → `main` | CI: ruff, black, mypy, pytest at 100 % | **Not required to merge** (P0.4); hassfest/HACS only on `main` (P0.3) |
 | Release | none | Planned (P1.3); see [docs/RELEASING.md](docs/RELEASING.md) |

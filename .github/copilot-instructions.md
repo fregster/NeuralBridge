@@ -7,8 +7,8 @@ work programme.
 
 Most important points:
 
-- Run tools only through `make <target>` or `.venv/bin/python -m <tool>`, never through the
-  system `python3`/`pytest`/`ruff`/`black`/`mypy`.
+- Run tools only through `make <target>` or `uv run <tool>` (Python 3.14), never through the
+  system `python3`/`pytest`/`ruff`/`mypy`.
 - "Ollama" means the HA Ollama integration (`AGENT_TYPE_INTEGRATED`) unless the user says
   "direct".
 - Never log secrets or conversation text. Treat every LLM and HTTP response as untrusted input.

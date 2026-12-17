@@ -638,9 +638,8 @@ Contributions are welcome. Start with [.github/CONTRIBUTING.md](.github/CONTRIBU
 full rules (for people and AI coding agents) are in [AGENTS.md](AGENTS.md).
 
 ```bash
-uv venv --python 3.13 .venv
-uv pip install --python .venv/bin/python -r requirements_test.txt
-make check   # ruff, black, mypy --strict, pytest with 100 % coverage
+uv sync      # Python 3.14 venv in .venv from uv.lock (pinned HA test harness)
+make check   # ruff check, ruff format --check, mypy --strict, pytest with 100 % coverage
 ```
 
 Architecture: [docs/architecture/README.md](docs/architecture/README.md). Releases:
