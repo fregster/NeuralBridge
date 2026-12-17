@@ -5,8 +5,8 @@ exceeded the failure threshold, preventing timeout accumulation when a service
 is known-down.
 
 Logging follows Home Assistant's log-when-unavailable rule: one WARNING when an
-agent's circuit first opens, one INFO when the agent next succeeds.  Re-trips
-after a failed half-open retry are logged at DEBUG only.
+agent's circuit first opens, one INFO when the agent next succeeds.  Re-opening
+after a failed half-open trial call is logged at DEBUG only.
 """
 
 from __future__ import annotations
@@ -27,18 +27,24 @@ class CircuitState:
     trip_time: float = field(default_factory=float)
     reported_down: bool = False
     """True from the first trip until a success; keeps the logs to one line each way."""
+    half_open_logged: bool = False
+    """True once the current cooldown's expiry has been logged."""
 
 
 class CircuitBreaker:
     """Circuit breaker that skips repeatedly-failing agents during cooldown.
 
     When an agent accumulates ``failure_threshold`` consecutive failures its
-    circuit is *tripped*.  While tripped, ``is_open()`` returns True and callers
-    should skip the agent.  After ``cooldown_seconds`` have elapsed the circuit
-    resets automatically (half-open: one retry is allowed).
+    circuit is *tripped* (open).  While open, ``is_open()`` returns True and
+    callers should skip the agent.  After ``cooldown_seconds`` the circuit is
+    *half-open*: ``is_open()`` returns False so a trial call can go through, but
+    the trip is remembered.  If that trial call fails (or times out) the circuit
+    re-opens at once for another full cooldown; it does not take another
+    ``failure_threshold`` failures, so a dead agent costs the user at most one
+    timeout per cooldown.  Calls are not counted, so concurrent callers in the
+    half-open window may each try the agent.
 
-    A successful call always resets the agent's failure count regardless of
-    whether the circuit is currently tripped.
+    A successful call always closes the circuit and resets the failure count.
     """
 
     def __init__(
@@ -59,8 +65,8 @@ class CircuitBreaker:
     def is_open(self, agent_id: str) -> bool:
         """Return True if the circuit is tripped and the agent should be skipped.
 
-        After the cooldown period expires the state is reset so a retry can
-        proceed (half-open behaviour).
+        After the cooldown the circuit is half-open: this returns False so a
+        trial call can proceed, and the outcome of that call closes or re-opens it.
 
         Args:
             agent_id: Unique identifier for the agent.
@@ -72,13 +78,19 @@ class CircuitBreaker:
         if state is None or not state.tripped:
             return False
 
-        if time.monotonic() - state.trip_time > self._cooldown:
-            _LOGGER.debug("Circuit breaker cooldown expired for agent %s, allowing retry", agent_id)
-            state.tripped = False
-            state.failure_count = 0
-            return False
+        if not self._cooldown_expired(state):
+            return True
 
-        return True
+        if not state.half_open_logged:
+            state.half_open_logged = True
+            _LOGGER.debug(
+                "Circuit breaker cooldown expired for agent %s, allowing a trial", agent_id
+            )
+        return False
+
+    def _cooldown_expired(self, state: CircuitState) -> bool:
+        """Return True when a tripped circuit's cooldown has passed (half-open)."""
+        return time.monotonic() - state.trip_time > self._cooldown
 
     def record_success(self, agent_id: str) -> None:
         """Record a successful agent call and reset the circuit state.
@@ -96,17 +108,27 @@ class CircuitBreaker:
     def record_failure(self, agent_id: str) -> None:
         """Record a failed agent call; trip the circuit if threshold is reached.
 
+        A failure while half-open (the trial call) re-opens the circuit at once.
+
         Args:
             agent_id: Unique identifier for the agent.
         """
         state = self._states.setdefault(agent_id, CircuitState())
         state.failure_count += 1
-        if state.failure_count >= self._failure_threshold and not state.tripped:
+        if state.tripped and self._cooldown_expired(state):
+            state.trip_time = time.monotonic()
+            state.half_open_logged = False
+            _LOGGER.debug(
+                "Trial call failed for agent %s; circuit re-opened for %d seconds",
+                agent_id,
+                self._cooldown,
+            )
+        elif state.failure_count >= self._failure_threshold and not state.tripped:
             state.tripped = True
             state.trip_time = time.monotonic()
-            log = _LOGGER.debug if state.reported_down else _LOGGER.warning
+            # A circuit only trips from closed, so this is always a new outage.
             state.reported_down = True
-            log(
+            _LOGGER.warning(
                 "Circuit breaker tripped for agent %s after %d failures; will retry in %d seconds",
                 agent_id,
                 state.failure_count,

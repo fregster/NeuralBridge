@@ -33,7 +33,8 @@ def test_trip_warns_once_and_retrips_quietly(caplog: pytest.LogCaptureFixture) -
         _trip(breaker)
     with patch(_MONOTONIC, return_value=200.0):
         assert breaker.is_open("a1") is False  # cooldown expired: half-open
-        _trip(breaker)
+        assert breaker.is_open("a1") is False  # still half-open: logged only once
+        breaker.record_failure("a1")  # the trial call fails: re-open at once
         assert breaker.is_open("a1") is True
 
     warnings = _records(caplog, logging.WARNING)
@@ -41,8 +42,8 @@ def test_trip_warns_once_and_retrips_quietly(caplog: pytest.LogCaptureFixture) -
     assert "a1" in warnings[0]
     assert _records(caplog, logging.INFO) == []
     debug = _records(caplog, logging.DEBUG)
-    assert any("cooldown expired" in m for m in debug)
-    assert any("tripped" in m for m in debug)
+    assert sum("cooldown expired" in m for m in debug) == 1
+    assert any("re-opened" in m for m in debug)
 
 
 def test_recovery_logged_once_at_info(caplog: pytest.LogCaptureFixture) -> None:
