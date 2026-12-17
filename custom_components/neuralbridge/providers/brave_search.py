@@ -32,26 +32,26 @@ class BraveSearchProvider:
 
     _BASE_URL = "https://api.search.brave.com/res/v1/web/search"
 
-    def __init__(self, api_key: str, timeout: int = 10, max_concurrent: int = 2) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        api_key: str,
+        timeout: int = 10,
+        max_concurrent: int = 2,
+    ) -> None:
         """Initialise the Brave provider.
 
         Args:
+            session: Shared HTTP session, normally Home Assistant's
+                ``async_get_clientsession(hass)``.  Never closed by the provider.
             api_key: Brave subscription token (never logged).
             timeout: HTTP request timeout in seconds.
             max_concurrent: Maximum number of parallel HTTP requests.
         """
         self._api_key = api_key
         self._timeout = timeout
-        self._session: aiohttp.ClientSession | None = None
+        self._session = session
         self._semaphore = asyncio.Semaphore(max_concurrent)
-
-    def _get_session(self) -> aiohttp.ClientSession:
-        """Return the shared session, creating it lazily if needed."""
-        if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(
-                headers={"User-Agent": "NeuralBridge/1.0"},
-            )
-        return self._session
 
     async def search(self, query: str, count: int = 5) -> list[SearchResult]:
         """Query the Brave Web Search API.
@@ -74,10 +74,11 @@ class BraveSearchProvider:
             "Accept": "application/json",
             "Accept-Encoding": "gzip",
             "X-Subscription-Token": self._api_key,
+            "User-Agent": "NeuralBridge/1.0",
         }
         async with self._semaphore:
             try:
-                session = self._get_session()
+                session = self._session
                 async with session.get(
                     self._BASE_URL,
                     params=params,
@@ -99,12 +100,6 @@ class BraveSearchProvider:
                 return []
 
         return _parse_brave_response(data)
-
-    async def close(self) -> None:
-        """Close the underlying HTTP session."""
-        if self._session is not None and not self._session.closed:
-            await self._session.close()
-        self._session = None
 
 
 def _parse_brave_response(data: dict[str, Any]) -> list[SearchResult]:

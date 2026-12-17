@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 
@@ -51,21 +51,22 @@ def _make_mock_session(mock_response: AsyncMock | None = None) -> MagicMock:
 
 def test_init_strips_trailing_slash() -> None:
     """Trailing slash is stripped from base_url in __init__."""
-    client = OllamaClient("http://localhost:11434/", "llama3")
+    client = OllamaClient(_make_mock_session(), "http://localhost:11434/", "llama3")
     assert client.base_url == "http://localhost:11434"
 
 
 # ---------------------------------------------------------------------------
-# Test 2 — __init__: model, timeout, and _session defaults
+# Test 2 — __init__: model, timeout, and injected session
 # ---------------------------------------------------------------------------
 
 
 def test_init_stores_model_and_timeout() -> None:
-    """model and timeout are stored; _session starts as None."""
-    client = OllamaClient("http://localhost:11434", "llama3:8b", timeout=60)
+    """model and timeout are stored; the injected session is kept as-is."""
+    session = _make_mock_session()
+    client = OllamaClient(session, "http://localhost:11434", "llama3:8b", timeout=60)
     assert client.model == "llama3:8b"
     assert client.timeout == 60
-    assert client._session is None
+    assert client._session is session
 
 
 # ---------------------------------------------------------------------------
@@ -78,13 +79,8 @@ async def test_generate_success() -> None:
     mock_response = _make_mock_response(200, {"response": "Hello from Ollama!"})
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.generate("Say hello")
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.generate("Say hello")
 
     assert result is not None
     assert result.content == "Hello from Ollama!"
@@ -100,13 +96,8 @@ async def test_generate_non_200_returns_none() -> None:
     mock_response = _make_mock_response(503, text_data="Service Unavailable")
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.generate("Hello")
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.generate("Hello")
 
     assert result is None
 
@@ -121,12 +112,8 @@ async def test_generate_client_error_returns_none() -> None:
     mock_session = _make_mock_session()
     mock_session.post = MagicMock(side_effect=aiohttp.ClientError("Connection refused"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.generate("Hello")
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.generate("Hello")
 
     assert result is None
 
@@ -141,70 +128,39 @@ async def test_generate_unexpected_exception_returns_none() -> None:
     mock_session = _make_mock_session()
     mock_session.post = MagicMock(side_effect=RuntimeError("unexpected boom"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.generate("Hello")
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.generate("Hello")
 
     assert result is None
 
 
 # ---------------------------------------------------------------------------
-# Test 7 — generate(): session created lazily on first call
+# Test 7 — generate(): uses the injected (shared) session
 # ---------------------------------------------------------------------------
 
 
-async def test_generate_creates_session_lazily() -> None:
-    """_session is None before the first generate() call and set afterwards."""
+async def test_generate_uses_injected_session() -> None:
+    """generate() posts through the injected session and never closes it."""
     mock_response = _make_mock_response(200, {"response": "ok"})
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ) as mock_cls:
-        client = OllamaClient("http://localhost:11434", "llama3")
-        assert client._session is None  # not yet created
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    await client.generate("Hello")
 
-        await client.generate("Hello")
-
-        mock_cls.assert_called_once()  # created exactly once
-        assert client._session is mock_session  # now holds the session
-        await client.close()
+    mock_session.post.assert_called_once()
+    mock_session.close.assert_not_called()
+    assert client._session is mock_session
 
 
 # ---------------------------------------------------------------------------
-# Test 8 — close(): calls session.close() and resets _session to None
+# Test 8 — no close(): the shared session is owned by Home Assistant
 # ---------------------------------------------------------------------------
 
 
-async def test_close_resets_session_to_none() -> None:
-    """close() calls session.close() and resets _session to None."""
-    mock_session = MagicMock()
-    mock_session.close = AsyncMock()
-
-    client = OllamaClient("http://localhost:11434", "llama3")
-    client._session = mock_session  # inject directly, bypass lazy creation
-
-    await client.close()
-
-    mock_session.close.assert_called_once()
-    assert client._session is None
-
-
-# ---------------------------------------------------------------------------
-# Test 9 — close(): no-op when session was never created
-# ---------------------------------------------------------------------------
-
-
-async def test_close_when_no_session_is_noop() -> None:
-    """close() on a fresh client that has never made a request does not raise."""
-    client = OllamaClient("http://localhost:11434", "llama3")
-    assert client._session is None
-    await client.close()  # must not raise
-    assert client._session is None
+def test_client_has_no_close_method() -> None:
+    """The client does not own the shared session, so it exposes no close()."""
+    client = OllamaClient(_make_mock_session(), "http://localhost:11434", "llama3")
+    assert not hasattr(client, "close")
 
 
 # ---------------------------------------------------------------------------
@@ -218,13 +174,8 @@ async def test_generate_includes_context_in_payload() -> None:
     mock_session = _make_mock_session(mock_response)
 
     ctx = {"session": [1, 2, 3]}
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        await client.generate("prompt", context=ctx)
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    await client.generate("prompt", context=ctx)
 
     _, call_kwargs = mock_session.post.call_args
     assert call_kwargs["json"]["context"] == ctx
@@ -240,13 +191,8 @@ async def test_chat_success() -> None:
     mock_response = _make_mock_response(200, {"message": {"content": "Chat response!"}})
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.chat([{"role": "user", "content": "Hello"}])
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.chat([{"role": "user", "content": "Hello"}])
 
     assert result is not None
     assert result.content == "Chat response!"
@@ -263,13 +209,8 @@ async def test_chat_includes_context_in_payload() -> None:
     mock_session = _make_mock_session(mock_response)
 
     ctx = {"session": [4, 5, 6]}
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        await client.chat([{"role": "user", "content": "Hi"}], context=ctx)
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    await client.chat([{"role": "user", "content": "Hi"}], context=ctx)
 
     _, call_kwargs = mock_session.post.call_args
     assert call_kwargs["json"]["context"] == ctx
@@ -285,13 +226,8 @@ async def test_chat_non_200_returns_none() -> None:
     mock_response = _make_mock_response(503, text_data="Service Unavailable")
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.chat([{"role": "user", "content": "Hello"}])
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.chat([{"role": "user", "content": "Hello"}])
 
     assert result is None
 
@@ -306,12 +242,8 @@ async def test_chat_client_error_returns_none() -> None:
     mock_session = _make_mock_session()
     mock_session.post = MagicMock(side_effect=aiohttp.ClientError("refused"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.chat([{"role": "user", "content": "Hello"}])
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.chat([{"role": "user", "content": "Hello"}])
 
     assert result is None
 
@@ -326,12 +258,8 @@ async def test_chat_unexpected_exception_returns_none() -> None:
     mock_session = _make_mock_session()
     mock_session.post = MagicMock(side_effect=RuntimeError("unexpected boom"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.chat([{"role": "user", "content": "Hello"}])
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.chat([{"role": "user", "content": "Hello"}])
 
     assert result is None
 
@@ -401,13 +329,8 @@ async def test_generate_returns_eval_fields() -> None:
     mock_response = _make_mock_response(200, json_resp)
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.generate("Prompt")
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.generate("Prompt")
 
     assert result is not None
     assert result.content == "The answer"
@@ -434,13 +357,8 @@ async def test_chat_returns_eval_fields() -> None:
     mock_response = _make_mock_response(200, json_resp)
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.chat([{"role": "user", "content": "Hi"}])
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.chat([{"role": "user", "content": "Hi"}])
 
     assert result is not None
     assert result.content == "Chat answer"
@@ -462,13 +380,8 @@ async def test_async_show_model_success() -> None:
     mock_response = _make_mock_response(200, json_resp)
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_show_model()
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_show_model()
 
     assert result is not None
     assert result["details"]["family"] == "llama"
@@ -480,12 +393,8 @@ async def test_async_show_model_non_200_returns_none() -> None:
     mock_response = _make_mock_response(404, text_data="Not Found")
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "nonexistent-model")
-        result = await client.async_show_model()
+    client = OllamaClient(mock_session, "http://localhost:11434", "nonexistent-model")
+    result = await client.async_show_model()
 
     assert result is None
 
@@ -495,12 +404,8 @@ async def test_async_show_model_client_error_returns_none() -> None:
     mock_session = _make_mock_session()
     mock_session.post = MagicMock(side_effect=aiohttp.ClientError("refused"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_show_model()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_show_model()
 
     assert result is None
 
@@ -510,12 +415,8 @@ async def test_async_show_model_unexpected_exception_returns_none() -> None:
     mock_session = _make_mock_session()
     mock_session.post = MagicMock(side_effect=RuntimeError("unexpected!"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_show_model()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_show_model()
 
     assert result is None
 
@@ -526,13 +427,8 @@ async def test_generate_missing_response_key_returns_none() -> None:
     mock_response = _make_mock_response(200, json_resp)
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.generate("Prompt")
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.generate("Prompt")
 
     assert result is None
 
@@ -543,13 +439,8 @@ async def test_chat_missing_content_returns_none() -> None:
     mock_response = _make_mock_response(200, json_resp)
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.chat([{"role": "user", "content": "Hi"}])
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.chat([{"role": "user", "content": "Hi"}])
 
     assert result is None
 
@@ -561,78 +452,43 @@ def test_ollama_response_prompt_tokens_per_second_none_on_zero_duration() -> Non
 
 
 # ---------------------------------------------------------------------------
-# P4 — _get_session() helper
+# P4 — per-request User-Agent header and session reuse
 # ---------------------------------------------------------------------------
 
 
-def test_get_session_creates_session_with_user_agent_header() -> None:
-    """_get_session() passes User-Agent: NeuralBridge/1.0 to ClientSession."""
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-    ) as mock_cls:
-        mock_session = MagicMock()
-        mock_session.closed = False
-        mock_cls.return_value = mock_session
+async def test_requests_send_user_agent_header() -> None:
+    """Every request carries User-Agent: NeuralBridge/1.0 (per request, shared session)."""
+    mock_response = _make_mock_response(200, {"response": "ok", "message": {"content": "ok"}})
+    mock_session = _make_mock_session(mock_response)
+    get_cm = AsyncMock()
+    get_cm.__aenter__ = AsyncMock(return_value=mock_response)
+    get_cm.__aexit__ = AsyncMock(return_value=None)
+    mock_session.get = MagicMock(return_value=get_cm)
 
-        client = OllamaClient("http://localhost:11434", "llama3")
-        returned = client._get_session()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    await client.generate("Hello")
+    await client.chat([{"role": "user", "content": "Hello"}])
+    await client.async_show_model()
+    await client.async_get_version()
 
-    mock_cls.assert_called_once_with(headers={"User-Agent": "NeuralBridge/1.0"})
-    assert returned is mock_session
-
-
-def test_get_session_reuses_existing_open_session() -> None:
-    """_get_session() returns the existing session when it is not closed."""
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-    ) as mock_cls:
-        mock_session = MagicMock()
-        mock_session.closed = False
-        mock_cls.return_value = mock_session
-
-        client = OllamaClient("http://localhost:11434", "llama3")
-        first = client._get_session()
-        second = client._get_session()
-
-    mock_cls.assert_called_once()  # only one session created
-    assert first is second
-
-
-def test_get_session_recreates_closed_session() -> None:
-    """_get_session() creates a new session when the existing one is closed."""
-    old_session = MagicMock()
-    old_session.closed = True
-    new_session = MagicMock()
-    new_session.closed = False
-
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=new_session,
-    ) as mock_cls:
-        client = OllamaClient("http://localhost:11434", "llama3")
-        client._session = old_session  # inject pre-closed session
-        result = client._get_session()
-
-    mock_cls.assert_called_once_with(headers={"User-Agent": "NeuralBridge/1.0"})
-    assert result is new_session
-    assert client._session is new_session
+    expected = {"User-Agent": "NeuralBridge/1.0"}
+    for call in mock_session.post.call_args_list:
+        assert call.kwargs["headers"] == expected
+    assert mock_session.post.call_count == 3
+    assert mock_session.get.call_args.kwargs["headers"] == expected
 
 
 async def test_generate_reuses_session_across_calls() -> None:
-    """generate() reuses the same ClientSession across multiple calls."""
+    """generate() reuses the same injected session across multiple calls."""
     mock_response = _make_mock_response(200, {"response": "ok"})
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ) as mock_cls:
-        client = OllamaClient("http://localhost:11434", "llama3")
-        await client.generate("First call")
-        await client.generate("Second call")
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    await client.generate("First call")
+    await client.generate("Second call")
 
-    mock_cls.assert_called_once()  # session created only once
+    assert mock_session.post.call_count == 2
+    mock_session.close.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -642,7 +498,7 @@ async def test_generate_reuses_session_across_calls() -> None:
 
 def test_default_max_concurrent_is_four() -> None:
     """OllamaClient defaults to _DEFAULT_MAX_CONCURRENT=4 parallel requests."""
-    client = OllamaClient("http://localhost:11434", "llama3")
+    client = OllamaClient(_make_mock_session(), "http://localhost:11434", "llama3")
     assert client._semaphore._value == 4
 
 
@@ -651,25 +507,21 @@ async def test_generate_respects_max_concurrent_semaphore() -> None:
     mock_response = _make_mock_response(200, {"response": "ok"})
     mock_session = _make_mock_session(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3", max_concurrent=1)
-        assert client._semaphore._value == 1
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3", max_concurrent=1)
+    assert client._semaphore._value == 1
 
-        # Occupy the sole semaphore slot manually.
-        await client._semaphore.acquire()
-        assert client._semaphore._value == 0
+    # Occupy the sole semaphore slot manually.
+    await client._semaphore.acquire()
+    assert client._semaphore._value == 0
 
-        # Dispatch a generate() call; it must block waiting for the slot.
-        task = asyncio.create_task(client.generate("blocked"))
-        await asyncio.sleep(0)  # yield to event loop
-        assert not task.done()  # still waiting
+    # Dispatch a generate() call; it must block waiting for the slot.
+    task = asyncio.create_task(client.generate("blocked"))
+    await asyncio.sleep(0)  # yield to event loop
+    assert not task.done()  # still waiting
 
-        # Release the slot and let the task complete.
-        client._semaphore.release()
-        result = await task
+    # Release the slot and let the task complete.
+    client._semaphore.release()
+    result = await task
 
     assert result is not None
 
@@ -696,16 +548,13 @@ async def test_get_json_200_returns_parsed_dict() -> None:
     mock_response = _make_mock_response(200, {"key": "value"})
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client._get_json("/api/ps")
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client._get_json("/api/ps")
 
     assert result == {"key": "value"}
-    mock_session.get.assert_called_once_with("http://localhost:11434/api/ps")
+    mock_session.get.assert_called_once_with(
+        "http://localhost:11434/api/ps", headers={"User-Agent": "NeuralBridge/1.0"}
+    )
 
 
 async def test_get_json_non_200_returns_none() -> None:
@@ -713,12 +562,8 @@ async def test_get_json_non_200_returns_none() -> None:
     mock_response = _make_mock_response(404, text_data="Not Found")
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client._get_json("/api/version")
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client._get_json("/api/version")
 
     assert result is None
 
@@ -728,12 +573,8 @@ async def test_get_json_client_error_returns_none() -> None:
     mock_session = _make_mock_session_with_get(_make_mock_response())
     mock_session.get = MagicMock(side_effect=aiohttp.ClientError("refused"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client._get_json("/api/ps")
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client._get_json("/api/ps")
 
     assert result is None
 
@@ -743,12 +584,8 @@ async def test_get_json_unexpected_exception_returns_none() -> None:
     mock_session = _make_mock_session_with_get(_make_mock_response())
     mock_session.get = MagicMock(side_effect=RuntimeError("boom"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client._get_json("/api/ps")
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client._get_json("/api/ps")
 
     assert result is None
 
@@ -764,13 +601,8 @@ async def test_async_get_running_models_returns_model_list() -> None:
     mock_response = _make_mock_response(200, {"models": models})
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_running_models()
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_running_models()
 
     assert result == models
 
@@ -780,12 +612,8 @@ async def test_async_get_running_models_empty_list() -> None:
     mock_response = _make_mock_response(200, {"models": []})
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_running_models()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_running_models()
 
     assert result == []
 
@@ -795,12 +623,8 @@ async def test_async_get_running_models_missing_models_key_returns_empty() -> No
     mock_response = _make_mock_response(200, {"other": "data"})
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_running_models()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_running_models()
 
     assert result == []
 
@@ -810,12 +634,8 @@ async def test_async_get_running_models_non_list_models_returns_empty() -> None:
     mock_response = _make_mock_response(200, {"models": "not-a-list"})
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_running_models()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_running_models()
 
     assert result == []
 
@@ -825,12 +645,8 @@ async def test_async_get_running_models_api_error_returns_empty() -> None:
     mock_session = _make_mock_session_with_get(_make_mock_response())
     mock_session.get = MagicMock(side_effect=aiohttp.ClientError("down"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_running_models()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_running_models()
 
     assert result == []
 
@@ -845,13 +661,8 @@ async def test_async_get_version_returns_version_string() -> None:
     mock_response = _make_mock_response(200, {"version": "0.5.1"})
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_version()
-        await client.close()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_version()
 
     assert result == "0.5.1"
 
@@ -861,12 +672,8 @@ async def test_async_get_version_missing_key_returns_none() -> None:
     mock_response = _make_mock_response(200, {"other": "data"})
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_version()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_version()
 
     assert result is None
 
@@ -876,12 +683,8 @@ async def test_async_get_version_non_200_returns_none() -> None:
     mock_response = _make_mock_response(503, text_data="Unavailable")
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_version()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_version()
 
     assert result is None
 
@@ -891,12 +694,8 @@ async def test_async_get_version_integer_version_coerced_to_string() -> None:
     mock_response = _make_mock_response(200, {"version": 5})
     mock_session = _make_mock_session_with_get(mock_response)
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_version()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_version()
 
     assert result == "5"
 
@@ -906,11 +705,7 @@ async def test_async_get_version_api_error_returns_none() -> None:
     mock_session = _make_mock_session_with_get(_make_mock_response())
     mock_session.get = MagicMock(side_effect=aiohttp.ClientError("down"))
 
-    with patch(
-        "custom_components.neuralbridge.ollama_client.aiohttp.ClientSession",
-        return_value=mock_session,
-    ):
-        client = OllamaClient("http://localhost:11434", "llama3")
-        result = await client.async_get_version()
+    client = OllamaClient(mock_session, "http://localhost:11434", "llama3")
+    result = await client.async_get_version()
 
     assert result is None

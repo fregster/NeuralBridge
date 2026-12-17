@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.components.conversation import ConversationInput
 from homeassistant.core import Context
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.neuralbridge.agent_backend import (
     AgentBackend,
@@ -241,14 +242,18 @@ class TestOllamaAgentBackend:
         result = await backend.process(_make_input("Hi"), _ollama_config(), timeout=10)
         assert result is None
 
-    def test_get_client_creates_client_lazily(self, hass):
-        """_get_client() creates an OllamaClient on first call and caches it."""
+    async def test_get_client_creates_client_lazily(self, hass):
+        """_get_client() creates an OllamaClient on first call and caches it.
+
+        The client receives Home Assistant's shared aiohttp session.
+        """
         backend = OllamaAgentBackend(hass, _ollama_config())
         assert backend._client is None
 
         with patch("custom_components.neuralbridge.ollama_client.OllamaClient") as mock_cls:
             result = backend._get_client()
             mock_cls.assert_called_once()
+            assert mock_cls.call_args.args[0] is async_get_clientsession(hass)
             assert result is mock_cls.return_value
             assert backend._client is mock_cls.return_value
 
@@ -259,15 +264,15 @@ class TestOllamaAgentBackend:
         backend._client = existing
         assert backend._get_client() is existing
 
-    async def test_close_closes_client(self, hass):
-        """close() calls close() on the underlying OllamaClient."""
+    async def test_close_drops_client(self, hass):
+        """close() drops the cached OllamaClient without closing HA's shared session."""
         backend = OllamaAgentBackend(hass, _ollama_config())
         mock_client = AsyncMock()
         backend._client = mock_client
 
         await backend.close()
 
-        mock_client.close.assert_called_once()
+        mock_client.close.assert_not_called()
         assert backend._client is None
 
     async def test_close_is_noop_when_no_client(self, hass):
@@ -542,14 +547,18 @@ class TestWebSearchAgentBackend:
         result = await backend.process(_make_input("nothing"), _web_search_config(), timeout=15)
         assert result is None
 
-    def test_get_client_creates_client_lazily(self, hass):
-        """_get_client() creates a WebSearchClient on first call and caches it."""
+    async def test_get_client_creates_client_lazily(self, hass):
+        """_get_client() creates a WebSearchClient on first call and caches it.
+
+        The client receives Home Assistant's shared aiohttp session.
+        """
         backend = WebSearchAgentBackend(hass, _web_search_config())
         assert backend._client is None
 
         with patch("custom_components.neuralbridge.web_search_client.WebSearchClient") as mock_cls:
             result = backend._get_client()
             mock_cls.assert_called_once()
+            assert mock_cls.call_args.args[0] is async_get_clientsession(hass)
             assert result is mock_cls.return_value
             assert backend._client is mock_cls.return_value
 
@@ -560,15 +569,15 @@ class TestWebSearchAgentBackend:
         backend._client = existing
         assert backend._get_client() is existing
 
-    async def test_close_closes_client(self, hass):
-        """close() calls close() on the underlying WebSearchClient."""
+    async def test_close_drops_client(self, hass):
+        """close() drops the cached WebSearchClient without closing HA's shared session."""
         backend = WebSearchAgentBackend(hass, _web_search_config())
         mock_client = AsyncMock()
         backend._client = mock_client
 
         await backend.close()
 
-        mock_client.close.assert_called_once()
+        mock_client.close.assert_not_called()
         assert backend._client is None
 
     async def test_close_is_noop_when_no_client(self, hass):

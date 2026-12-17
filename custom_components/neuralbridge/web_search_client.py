@@ -17,7 +17,7 @@ Security note: API keys must NEVER be logged at any level.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .const import (
     CONF_SEARCH_ANSWERS_API_KEY,
@@ -44,6 +44,9 @@ from .providers.brave_combined import (
 from .providers.brave_search import BraveSearchProvider as BraveSearchProvider  # noqa: PLC0414
 from .providers.brave_search import _parse_brave_response as _parse_brave_response  # noqa: PLC0414
 
+if TYPE_CHECKING:
+    import aiohttp
+
 _LOGGER = logging.getLogger(__name__)
 
 # Maximum characters in the formatted summary returned to the user.
@@ -69,14 +72,17 @@ class WebSearchClient:
 
     Usage::
 
-        client = WebSearchClient(agent_config)
+        client = WebSearchClient(async_get_clientsession(hass), agent_config)
         summary = await client.search_and_summarise("Who is the UK prime minister?")
     """
 
-    def __init__(self, agent_config: dict[str, Any]) -> None:
+    def __init__(self, session: aiohttp.ClientSession, agent_config: dict[str, Any]) -> None:
         """Initialise the client from an agent configuration dict.
 
         Args:
+            session:      Shared HTTP session, normally Home Assistant's
+                          ``async_get_clientsession(hass)``.  Passed to the
+                          provider; never closed by this client.
             agent_config: NeuralBridge agent config dict containing provider,
                           API key, result count, and snippet length settings.
                           When ``CONF_SEARCH_PROVIDER`` is ``brave_combined``,
@@ -96,6 +102,7 @@ class WebSearchClient:
 
         if provider_key == SEARCH_PROVIDER_BRAVE_COMBINED:
             self._provider: WebSearchProvider = BraveAnswersCombinedProvider(
+                session,
                 answers_api_key=answers_api_key,
                 search_api_key=api_key,
                 timeout=timeout,
@@ -103,7 +110,7 @@ class WebSearchClient:
             return
 
         if provider_key == SEARCH_PROVIDER_BRAVE_ANSWERS:
-            self._provider = BraveAnswersProvider(api_key=answers_api_key, timeout=timeout)
+            self._provider = BraveAnswersProvider(session, api_key=answers_api_key, timeout=timeout)
             return
 
         provider_cls = SEARCH_PROVIDER_MAP.get(provider_key)
@@ -111,7 +118,7 @@ class WebSearchClient:
             _LOGGER.warning("Unknown search provider '%s' — falling back to Brave", provider_key)
             provider_cls = BraveSearchProvider
 
-        self._provider = provider_cls(api_key=api_key, timeout=timeout)
+        self._provider = provider_cls(session, api_key=api_key, timeout=timeout)
 
     async def search_and_summarise(self, query: str) -> str | None:
         """Search for ``query`` and return a formatted plain-text summary.
@@ -129,14 +136,6 @@ class WebSearchClient:
             return None
 
         return _format_results(results, self._max_snippet_len)
-
-    async def close(self) -> None:
-        """Close the underlying provider session(s).
-
-        Safe to call even when the provider does not expose ``close``.
-        """
-        if hasattr(self._provider, "close"):
-            await self._provider.close()
 
 
 def _format_results(results: list[SearchResult], max_snippet_len: int) -> str:
