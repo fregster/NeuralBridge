@@ -215,9 +215,11 @@ class GuardRailChecker:
         if rule_result.confidence >= _HIGH_CONFIDENCE:
             return rule_result
 
-        # Stage 2: better-profanity word-list
+        # Stage 2: better-profanity word-list.  contains_profanity() is pure-Python
+        # and CPU-heavy (tens to hundreds of ms per reply), so run it off the loop.
         if self._profanity_available:
-            profanity_result = self._check_with_profanity(text)
+            loop = asyncio.get_running_loop()
+            profanity_result = await loop.run_in_executor(None, self._check_with_profanity, text)
             if profanity_result.confidence >= _HIGH_CONFIDENCE:
                 return profanity_result
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -118,6 +119,24 @@ class TestToxicityCheckerCheck:
 
         assert result.is_safe is False
         assert result.confidence == 0.8
+
+    @pytest.mark.asyncio
+    async def test_check_runs_profanity_in_executor(self) -> None:
+        """The CPU-heavy word-list scan runs in a worker thread, not on the event loop."""
+        checker = ToxicityChecker()
+        checker._profanity_available = True
+        checker._detoxify_available = False
+        threads: list[int] = []
+
+        def _record_thread(_text: str) -> GuardRailResult:
+            threads.append(threading.get_ident())
+            return GuardRailResult(is_safe=True, confidence=0.6)
+
+        with patch.object(checker, "_check_with_profanity", side_effect=_record_thread):
+            await checker.check("some text")
+
+        assert len(threads) == 1
+        assert threads[0] != threading.get_ident()
 
     @pytest.mark.asyncio
     async def test_check_early_exits_on_high_confidence(self) -> None:

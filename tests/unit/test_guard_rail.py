@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -561,6 +562,22 @@ class TestGuardRailCheckerOptionalLibraries:
             result = await checker.check_input("some text")
         assert result.is_safe is False
         assert result.confidence >= 0.9
+
+    async def test_check_input_runs_profanity_in_executor(self):
+        """The CPU-heavy word-list scan runs in a worker thread, not on the event loop."""
+        checker = GuardRailChecker(_SESSION)
+        checker._profanity_available = True
+        threads: list[int] = []
+
+        def _record_thread(_text: str) -> GuardRailResult:
+            threads.append(threading.get_ident())
+            return GuardRailResult(is_safe=True, confidence=0.6)
+
+        with patch.object(checker, "_check_with_profanity", side_effect=_record_thread):
+            await checker.check_input("some text")
+
+        assert len(threads) == 1
+        assert threads[0] != threading.get_ident()
 
     # ── _init_detoxify ───────────────────────────────────────────────────────
 
