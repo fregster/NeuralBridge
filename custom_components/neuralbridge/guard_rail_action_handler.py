@@ -72,21 +72,21 @@ class GuardRailActionHandler:
         Returns:
             ConversationResult if the action produces a response, None otherwise.
         """
-        if action == GUARD_RAIL_ACTION_BLOCK:
+        if action == GUARD_RAIL_ACTION_NOTIFY_ASK and conversation_id:
+            await self._agent._guard_rail_cache.store_pending_response(
+                conversation_id, response_text, guard_rail_result
+            )
+            return self._agent._create_result(
+                self._agent._localized("responses", "guard_rail_notify_ask"), conversation_id
+            )
+        # notify_ask needs a conversation to hold the pending answer; without one, block.
+        if action in (GUARD_RAIL_ACTION_BLOCK, GUARD_RAIL_ACTION_NOTIFY_ASK):
             return self._agent._create_error_result(
                 self._agent._localized("responses", "guard_rail_blocked"), conversation_id
             )
         if action == GUARD_RAIL_ACTION_WARN:
             prefix = self._agent._localized("responses", "guard_rail_warning_prefix")
             result.response.async_set_speech(f"{prefix}{response_text}")
-            return None
-        if action == GUARD_RAIL_ACTION_NOTIFY_ASK:
-            await self._agent._guard_rail_cache.store_pending_response(
-                conversation_id or "default", response_text, guard_rail_result
-            )
-            return self._agent._create_result(
-                self._agent._localized("responses", "guard_rail_notify_ask"), conversation_id
-            )
         return None
 
     async def _check_guardrails(

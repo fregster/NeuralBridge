@@ -28,7 +28,7 @@ async def test_single_integrated_agent_round_trip(
     setup_neuralbridge: Callable[..., Awaitable[Any]],
     conversation_id: str | None,
 ) -> None:
-    """The LLM's reply is returned and the caller's conversation_id is forwarded as-is."""
+    """The LLM's reply is returned; the LLM gets its own session, not the caller's id."""
     llms = await add_fake_llms("general_llm")
     llms[LLM].reply = "It is sunny."
     await setup_neuralbridge([integrated_agent(LLM, 1, "General")])
@@ -38,7 +38,10 @@ async def test_single_integrated_agent_round_trip(
     assert speech(result) == "It is sunny."
     received = llms[LLM].received
     assert len(received) == 1
-    assert received[0].conversation_id == conversation_id
+    assert received[0].conversation_id is None
+    assert result.conversation_id
+    if conversation_id is not None:
+        assert result.conversation_id == conversation_id
     assert received[0].language == "en"
 
 
@@ -64,16 +67,6 @@ async def test_conversation_process_service_targets_neuralbridge(
     assert response["response"]["speech"]["plain"]["speech"] == "It is sunny."
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Gap exposed by the real tier: when the caller sends no conversation_id, "
-        "NeuralBridge echoes None back instead of starting an HA chat session "
-        "(chat_session.async_get_chat_session) and returning its id, so a follow-up "
-        "turn cannot continue the conversation, session memory is skipped, and "
-        "pending confirmations fall back to a shared 'default' key."
-    ),
-)
 async def test_new_conversation_gets_an_id(
     hass: HomeAssistant,
     add_fake_llms: Callable[..., Awaitable[Any]],

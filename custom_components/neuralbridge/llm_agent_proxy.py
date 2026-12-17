@@ -62,6 +62,7 @@ from .const import (
     VERBOSITY_BRIEF,
 )
 from .conversation_response import response_speech, usable_response_section
+from .downstream_sessions import DownstreamSessions
 from .prompt_builder import PromptBuilder, truncate_to_first_sentence
 from .prompt_builder import get_language_name as get_language_name  # noqa: PLC0414
 
@@ -175,6 +176,7 @@ class LLMAgentProxy:
         self._benchmarker_getter = benchmarker_getter
         # Keyed by conv_id; written by _process_integrated for high-stakes checks.
         self._local_ha_targets: dict[str, list[str]] = {}
+        self._downstream_sessions = DownstreamSessions()  # Each HA agent's own session ids.
         # Prompt-construction delegated to PromptBuilder (R4 split).
         self._prompt_builder = PromptBuilder(
             hass, config_getter, entity_context_cache, preference_memory
@@ -406,16 +408,11 @@ class LLMAgentProxy:
     ) -> ConversationResult | None:
         """Process input with an existing Home Assistant conversation agent.
 
-        The sub-agent is intentionally isolated from the outer ``current_chat_log``
-        context variable.  In HA 2025.2+ the built-in HA agent (and some third-party
-        agents) call ``async_add_assistant_content_without_tools`` internally, which
-        would write a duplicate entry into the outer ChatLog that NeuralBridge
-        manages.  Setting ``current_chat_log`` to ``None`` for the duration of the
-        sub-call prevents that.
-
-        Entity IDs targeted by the sub-agent are captured in
-        :attr:`_local_ha_targets` (keyed by ``conv_id``) for subsequent
-        high-stakes domain checking by :class:`NeuralBridgeAgent`.
+        The sub-agent is isolated from NeuralBridge's chat: ``current_chat_log`` is
+        unset for the call (HA agents would otherwise write duplicate entries into
+        the outer ChatLog) and it gets its own HA chat session id, never
+        NeuralBridge's (see :mod:`.downstream_sessions`). Targeted entity IDs are
+        kept in :attr:`_local_ha_targets`, per conversation, for high-stakes checks.
 
         Args:
             agent_config: Configuration dict for the HA conversation agent.
@@ -459,9 +456,10 @@ class LLMAgentProxy:
             "agent_id": entity_id,
             "language": user_input.language,
         }
+        # The agent's own session id (privacy: it never reads other agents' turns).
         # Never send conversation_id: None; HA's service schema rejects it.
-        if user_input.conversation_id is not None:
-            service_data["conversation_id"] = user_input.conversation_id
+        if downstream_id := self._downstream_sessions.get(user_input.conversation_id, entity_id):
+            service_data["conversation_id"] = downstream_id
 
         try:
             response = await self._hass.services.async_call(
@@ -480,6 +478,7 @@ class LLMAgentProxy:
             )
         finally:
             _chat_log_var.reset(_chat_log_token)
+        self._downstream_sessions.remember(user_input.conversation_id, entity_id, response)
 
         if response is None:
             return None
@@ -510,11 +509,11 @@ class LLMAgentProxy:
         if agent_type == AGENT_TYPE_LOCAL_HA and verbosity_cfg == VERBOSITY_BRIEF:
             speech_text = truncate_to_first_sentence(speech_text)
 
-        # Capture targeted entity IDs for high-stakes domain checks.
-        conv_key = user_input.conversation_id or "default"
+        # Capture targeted entity IDs for high-stakes checks (per conversation, never shared).
         targets_raw = response_section.get("data", {}).get("targets", [])
-        self._local_ha_targets[conv_key] = [
-            t["id"] for t in targets_raw if isinstance(t, dict) and "id" in t
-        ]
+        if conv_key := user_input.conversation_id:
+            self._local_ha_targets[conv_key] = [
+                t["id"] for t in targets_raw if isinstance(t, dict) and "id" in t
+            ]
 
         return self._create_result(speech_text, user_input.conversation_id)

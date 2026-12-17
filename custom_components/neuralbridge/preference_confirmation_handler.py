@@ -67,7 +67,9 @@ class PreferenceConfirmationHandler:
         if self._agent._preference_memory is None:
             return None
 
-        conv_id = user_input.conversation_id or "default"
+        conv_id = user_input.conversation_id
+        if not conv_id:  # Suggestions are held per conversation only.
+            return None
         suggestion = self._agent._pending_preference_suggestions.get(conv_id)
         if suggestion is None:
             return None
@@ -121,11 +123,10 @@ class PreferenceConfirmationHandler:
         Returns:
             The (possibly augmented) ConversationResult.
         """
-        if self._agent._preference_memory is None:
-            return result
-
         config = self._agent._get_config()
-        if not config.get(CONF_ADAPTIVE_LEARNING_ENABLED, DEFAULT_ADAPTIVE_LEARNING_ENABLED):
+        if self._agent._preference_memory is None or not config.get(
+            CONF_ADAPTIVE_LEARNING_ENABLED, DEFAULT_ADAPTIVE_LEARNING_ENABLED
+        ):
             return result
 
         cooldown_days = int(
@@ -143,7 +144,6 @@ class PreferenceConfirmationHandler:
             return result
 
         key = suggestion.key
-        conv_id = user_input.conversation_id or "default"
 
         # Respect cooldown unless this auto-stores (first-time correction)
         if not suggestion.auto_store and self._agent._preference_memory.is_suggestion_cooling_down(
@@ -176,7 +176,11 @@ class PreferenceConfirmationHandler:
             ack = f"\n\n✅ Got it — I'll default to {suggestion.value} from now on."
             return self._agent._create_result(response_text + ack, user_input.conversation_id)
 
-        # Soft suggestion — store pending and append question
+        # Soft suggestion — store pending and append question. Without a conversation
+        # the answer could not be matched to this suggestion, so do not ask.
+        conv_id = user_input.conversation_id
+        if not conv_id:
+            return result
         self._agent._pending_preference_suggestions[conv_id] = suggestion
         prompt = f"\n\n💡 {suggestion.suggestion_text}"
         return self._agent._create_result(response_text + prompt, user_input.conversation_id)

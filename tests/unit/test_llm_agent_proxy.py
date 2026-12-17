@@ -90,10 +90,10 @@ class TestProcessIntegratedPayload:
         assert result is not None
         return dict(async_call.call_args.args[2])
 
-    async def test_forwards_conversation_id_when_present(self) -> None:
-        """A known conversation_id is passed through to the sub-agent."""
+    async def test_never_forwards_neuralbridge_conversation_id(self) -> None:
+        """NeuralBridge's own id is not sent: each sub-agent keeps its own HA session."""
         data = await self._call("conv-1")
-        assert data["conversation_id"] == "conv-1"
+        assert "conversation_id" not in data
 
     async def test_omits_conversation_id_when_none(self) -> None:
         """None is never sent: HA's conversation.process schema rejects it."""
