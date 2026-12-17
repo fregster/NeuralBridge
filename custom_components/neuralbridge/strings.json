@@ -488,5 +488,25 @@
         }
       }
     }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "NeuralBridge is not loaded. Set up or enable the integration, then try again."
+    },
+    "unknown_agent": {
+      "message": "No NeuralBridge agent has the ID {agent_id}."
+    },
+    "benchmark_not_supported": {
+      "message": "Agent {agent_id} cannot be benchmarked. Only Ollama agents and Home Assistant conversation agents are benchmarked."
+    },
+    "value_required": {
+      "message": "A value is required to {action} a preference."
+    },
+    "unknown_preference": {
+      "message": "No preference with the key {key} exists."
+    },
+    "preference_store_failed": {
+      "message": "The preference store could not be updated."
+    }
   }
 }

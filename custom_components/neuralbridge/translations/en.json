@@ -450,13 +450,59 @@
     },
     "run_benchmark": {
       "name": "Run benchmark",
-      "description": "Triggers an immediate benchmark profiling run for the specified NeuralBridge agent.",
+      "description": "Triggers an immediate benchmark profiling run for the specified NeuralBridge agent. The agent must be of type Ollama or an existing HA conversation integration.",
       "fields": {
         "agent_id": {
           "name": "Agent ID",
-          "description": "The internal UUID of the agent to benchmark."
+          "description": "The internal UUID of the agent to benchmark (visible in the NeuralBridge sensor attributes)."
         }
       }
+    },
+    "clear_preferences": {
+      "name": "Clear preferences",
+      "description": "Clears all learned user preferences stored by NeuralBridge. This resets the preference memory to an empty state across all active config entries."
+    },
+    "manage_preference": {
+      "name": "Manage preference",
+      "description": "Adds, edits, or removes a single preference entry in NeuralBridge's preference memory. Changes take effect immediately across all active config entries.",
+      "fields": {
+        "action": {
+          "name": "Action",
+          "description": "Whether to add/edit or remove the preference entry."
+        },
+        "key": {
+          "name": "Key",
+          "description": "The preference key (e.g. 'news_source', 'home_city'). Used to identify the preference entry."
+        },
+        "value": {
+          "name": "Value",
+          "description": "The preference value (e.g. 'BBC'). Required for add/edit actions; ignored for remove."
+        },
+        "category": {
+          "name": "Category",
+          "description": "The preference category (source, location, or format). Defaults to 'source' if not provided."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "NeuralBridge is not loaded. Set up or enable the integration, then try again."
+    },
+    "unknown_agent": {
+      "message": "No NeuralBridge agent has the ID {agent_id}."
+    },
+    "benchmark_not_supported": {
+      "message": "Agent {agent_id} cannot be benchmarked. Only Ollama agents and Home Assistant conversation agents are benchmarked."
+    },
+    "value_required": {
+      "message": "A value is required to {action} a preference."
+    },
+    "unknown_preference": {
+      "message": "No preference with the key {key} exists."
+    },
+    "preference_store_failed": {
+      "message": "The preference store could not be updated."
     }
   }
 }
