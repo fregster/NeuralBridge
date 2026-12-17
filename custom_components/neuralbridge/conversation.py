@@ -85,6 +85,9 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Requests are independent; Home Assistant must not serialise them.
+PARALLEL_UPDATES = 0
+
 # ---------------------------------------------------------------------------
 # Logging safety helper
 # ---------------------------------------------------------------------------

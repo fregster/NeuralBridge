@@ -124,12 +124,15 @@ async def test_translated_entity_names(
         "conversation.neuralbridge": "NeuralBridge",
         "sensor.neuralbridge_statistics": "NeuralBridge Statistics",
         "sensor.neuralbridge_preferences": "NeuralBridge Preferences",
-        "sensor.neuralbridge_llama3": "NeuralBridge Llama3",
     }
     for entity_id, friendly_name in states.items():
         state = hass.states.get(entity_id)
         assert state is not None, entity_id
         assert state.attributes["friendly_name"] == friendly_name
+    # Per-agent sensors are disabled by default, so only the registry has their name.
+    agent = er.async_get(hass).async_get("sensor.neuralbridge_llama3")
+    assert agent is not None
+    assert agent.original_name == "Llama3"
 
 
 async def test_dispatcher_signal_updates_state(

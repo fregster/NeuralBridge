@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.const import EntityCategory
 
 from .const import (
     AGENT_TYPE_LOCAL_HA,
@@ -45,6 +46,10 @@ if TYPE_CHECKING:
     from .preference_memory import PreferenceMemory
     from .runtime_data import NeuralBridgeConfigEntry
     from .statistics import AgentStatistics, AgentStats
+
+
+# Entities only write state on dispatcher pushes; nothing to serialise.
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -87,6 +92,7 @@ class NeuralBridgeStatsSensor(NeuralBridgeEntity, SensorEntity):
     """
 
     _attr_translation_key = "statistics"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = "requests"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _update_signal = SIGNAL_STATS_UPDATED
@@ -129,6 +135,9 @@ class NeuralBridgeAgentSensor(NeuralBridgeEntity, SensorEntity):
                 block count and block rate.
     """
 
+    # One sensor per agent is noisy on most dashboards; users enable the ones they want.
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_native_unit_of_measurement = "requests"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _update_signal = SIGNAL_STATS_UPDATED
@@ -277,6 +286,7 @@ class NeuralBridgePreferencesSensor(NeuralBridgeEntity, SensorEntity):
     """
 
     _attr_translation_key = "preferences"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = "preferences"
     _attr_state_class = SensorStateClass.MEASUREMENT
     _update_signal = SIGNAL_PREFERENCES_UPDATED
