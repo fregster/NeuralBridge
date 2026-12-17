@@ -1,32 +1,87 @@
-# Pre-commit hooks for NeuralBridge
-# Runs automatically on every `git commit` to catch formatting and lint issues
-# before they reach CI.
+# Pre-commit hooks for NeuralBridge. CI (.github/workflows/ci.yml) runs the same checks.
 #
-# Setup (one-time, after cloning):
-#   pip install pre-commit
-#   pre-commit install
+# Setup (once per clone, after `uv sync`):
+#   uv run pre-commit install        # installs both the pre-commit and pre-push hooks
 #
-# Run manually against all files:
-#   pre-commit run --all-files
+# Run by hand:
+#   make precommit                   # every pre-commit hook over every file
+#   uv run pre-commit run --hook-stage pre-push --all-files   # the pre-push tests
+default_install_hook_types: [pre-commit, pre-push]
+# Hooks run at the commit stage unless they say otherwise.
+default_stages: [pre-commit]
 
 repos:
-  - repo: https://github.com/psf/black
-    rev: 26.1.0
-    hooks:
-      - id: black
-        language_version: python3.12
-        args: ["--line-length=100"]
-
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.1
-    hooks:
-      - id: ruff
-        args: ["--fix"]
-
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
-      - id: trailing-whitespace
-      - id: end-of-file-fixer
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-toml
       - id: check-yaml
       - id: check-json
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: trailing-whitespace
+        # Two trailing spaces are a Markdown line break; keep them there.
+        args: [--markdown-linebreak-ext=md]
+
+  # Block secrets (API keys, tokens) before they reach git history. Keep the version in
+  # step with GITLEAKS_VERSION in .github/workflows/ci.yml.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.0
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # Keep in step with the ruff pin in pyproject.toml ([dependency-groups] lint).
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  # Settings (skips, ignore words) come from [tool.codespell] in pyproject.toml.
+  - repo: https://github.com/codespell-project/codespell
+    rev: v2.4.3
+    hooks:
+      - id: codespell
+
+  # GitHub Actions workflows: syntax/type checks and security audit.
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.32.0
+    hooks:
+      - id: zizmor
+        args: [--no-progress, --min-severity, low]
+
+  # These run in the project environment (uv.lock), so they see the real dependencies.
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy (strict)
+        entry: uv run --frozen mypy custom_components tools
+        language: system
+        types: [python]
+        pass_filenames: false
+      # Single-focus files: line budgets and the baseline ratchet from
+      # [tool.module-size] in pyproject.toml.
+      - id: module-size
+        name: module size (single-focus files)
+        entry: uv run --frozen python tools/check_module_size.py
+        language: system
+        types: [python]
+      # Fast feedback before a push: the whole suite in fixed order, stopping at the
+      # first failure. CI runs it again in random order and in asyncio debug mode.
+      - id: pytest
+        name: pytest (pre-push)
+        entry: uv run --frozen pytest -q -x -p no:randomly
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

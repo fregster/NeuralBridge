@@ -113,3 +113,6 @@ site/
 # Local configuration (if any)
 config_local.yaml
 secrets_local.yaml
+
+# Mutation testing (mutmut)
+mutants/

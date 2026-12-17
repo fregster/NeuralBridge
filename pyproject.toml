@@ -1,25 +1,67 @@
-[tool.black]
-line-length = 100
-target-version = ['py312']
-include = '\.pyi?$'
-extend-exclude = '''
-/(
-    \.eggs
-  | \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | _build
-  | buck-out
-  | build
-  | dist
-)/
-'''
+[project]
+name = "neuralbridge"
+# Keep in step with custom_components/neuralbridge/manifest.json "version".
+version = "0.2.0b1"
+description = "Priority-based multi-agent AI router for the Home Assistant Assist pipeline"
+readme = "README.md"
+requires-python = ">=3.14.2,<3.15"
+# The integration ships through HACS; runtime requirements live in manifest.json.
+dependencies = []
+
+[tool.uv]
+# Not an installable package: uv only manages the development environment.
+package = false
+default-groups = ["dev"]
+
+[dependency-groups]
+dev = [
+    { include-group = "lint" },
+    { include-group = "test" },
+    { include-group = "ha" },
+]
+lint = [
+    "ruff==0.17.7",
+    "mypy==2.5.0",
+    "codespell>=2.4",
+    "pre-commit>=4.7",
+    "reuse>=6.3",
+]
+test = [
+    "pytest>=9.0",
+    "pytest-asyncio>=1.3",
+    "pytest-cov>=7.0",
+    "pytest-timeout>=2.4",
+    "pytest-randomly>=3.16",
+    "hypothesis>=6.130",
+]
+# Home Assistant test harness. pytest-homeassistant-custom-component 0.13.375 pins
+# homeassistant==2026.10.4. This pin is bumped deliberately (with the conversation
+# requirements below), never floated: a floating harness lets HA API changes break the
+# suite without any change on our side.
+ha = [
+    "pytest-homeassistant-custom-component==0.13.375",
+    # Requirements of HA's conversation component, which the harness does not install.
+    # Must match homeassistant/components/conversation/manifest.json and
+    # homeassistant/package_constraints.txt for the HA pinned above, or every module
+    # importing homeassistant.components.conversation fails to collect.
+    "hassil==3.12.1",
+    "home-assistant-intents==2026.10.6",
+    "gazetteer-matcher==1.1.0",
+    # NeuralBridge runtime requirement (manifest.json); detoxify is optional and mocked.
+    "better-profanity>=0.7.0",
+]
+# Mutation testing of the pure-logic modules ([tool.mutmut] below); weekly in nightly.yml.
+# Not in `dev`: install with `uv sync --group mutation`.
+mutation = [
+    "mutmut==3.10.0",
+]
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py314"
+
+[tool.ruff.format]
+docstring-code-format = true
 
 [tool.ruff.lint]
 select = [
@@ -41,7 +83,7 @@ select = [
     "RUF",  # ruff-specific rules
 ]
 ignore = [
-    "E501",   # line too long, handled by black
+    "E501",   # line too long, handled by ruff format
     "S101",   # assert usage (OK in tests)
     "PLR0913", # too many arguments (sometimes necessary)
 ]
@@ -63,7 +105,7 @@ max-returns = 6
 max-statements = 50
 
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.14"
 strict = true
 show_error_codes = true
 follow_imports = "silent"
@@ -78,13 +120,14 @@ disallow_any_generics = true
 disallow_subclassing_any = true
 check_untyped_defs = true
 
+# Home Assistant 2026.10+ aliases `voluptuous` to probatio at runtime (see
+# homeassistant/__init__.py) and annotates its APIs with probatio types, while the
+# installed voluptuous package carries its own, incompatible types. The integration must
+# keep importing voluptuous to support the minimum HA (2026.3, before probatio), so treat
+# voluptuous as untyped. Remove when the minimum HA ships probatio and the code moves to it.
 [[tool.mypy.overrides]]
-module = "tests.*"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = ["custom_components.neuralbridge.languages_loader", "custom_components.neuralbridge.guard_rail"]
-ignore_missing_imports = true
+module = ["voluptuous", "voluptuous.*"]
+follow_imports = "skip"
 
 [[tool.mypy.overrides]]
 module = ["better_profanity.*", "detoxify.*"]
@@ -95,6 +138,7 @@ module = "homeassistant.components.conversation.chat_log"
 ignore_missing_imports = true
 
 [tool.coverage.run]
+branch = true
 source = ["custom_components.neuralbridge"]
 omit = [
     "tests/*",
@@ -110,6 +154,7 @@ exclude_lines = [
     "raise NotImplementedError",
     "if __name__ == .__main__.:",
     "@abstractmethod",
+    "^\\s*\\.\\.\\.\\s*$",  # Protocol method stubs
 ]
 precision = 2
 show_missing = true
@@ -121,3 +166,98 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = [
+    "--cov=custom_components.neuralbridge",
+    "--cov-report=html",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-fail-under=100",
+    "--strict-markers",
+    "--strict-config",
+    "-ra",
+]
+filterwarnings = [
+    "error",
+    # Home Assistant core sets session.close in async_get_clientsession (helpers/aiohttp_client.py);
+    # aiohttp only warns about that in debug mode (PYTHONDEVMODE, the test-devmode CI job).
+    "ignore:Setting custom ClientSession.close attribute is discouraged:DeprecationWarning",
+    # False positive on Python 3.14: Hypothesis' register_random refcount heuristic misfires for the
+    # PRNG pytest-randomly registers, intermittently failing unrelated property tests.
+    "ignore:It looks like `register_random` was passed an object:hypothesis.errors.HypothesisWarning",
+]
+markers = [
+    "hypothesis: property-based tests (Hypothesis); profile chosen by HYPOTHESIS_PROFILE",
+]
+# A hang in async code must fail fast instead of stalling CI. Long runs pass --timeout=0.
+timeout = 30
+
+# --------------------------------------------------------------------------- module size
+# Enforced by tools/check_module_size.py (pre-commit + CI lint job). Files must stay
+# single-focused: hitting a limit means "split by responsibility", never "raise the limit".
+[tool.module-size]
+default = 300
+rules = [
+    { glob = "custom_components/**", max = 300 },
+    { glob = "tests/**", max = 500 },
+    { glob = "tools/**", max = 200 },
+]
+exclude = []
+
+# Ratchet (programme item P0.8): files that were already over budget when the gate was
+# added, with their line count then. A listed file may shrink but never grow; lower its
+# number when it shrinks, and delete the entry once the file is within budget. Never add
+# a file here: split it instead. P6.4 empties this list.
+[tool.module-size.baseline]
+"custom_components/neuralbridge/agent_backend.py" = 499
+"custom_components/neuralbridge/agent_benchmark.py" = 545
+"custom_components/neuralbridge/benchmark_probe_runner.py" = 454
+"custom_components/neuralbridge/config_flow.py" = 2706
+"custom_components/neuralbridge/const/__init__.py" = 464
+"custom_components/neuralbridge/conversation.py" = 547
+"custom_components/neuralbridge/guard_rail.py" = 464
+"custom_components/neuralbridge/llm_agent_proxy.py" = 519
+"custom_components/neuralbridge/ollama_client.py" = 311
+"custom_components/neuralbridge/pipeline_executor.py" = 586
+"custom_components/neuralbridge/preference_analyser.py" = 349
+"custom_components/neuralbridge/preference_memory.py" = 376
+"custom_components/neuralbridge/probes/ollama_probes.py" = 384
+"custom_components/neuralbridge/prompt_builder.py" = 400
+"custom_components/neuralbridge/response_cache.py" = 478
+"custom_components/neuralbridge/router_decision.py" = 445
+"custom_components/neuralbridge/router_engine.py" = 601
+"custom_components/neuralbridge/router_utils.py" = 334
+"custom_components/neuralbridge/sensor.py" = 343
+"tests/unit/test_agent_backend.py" = 607
+"tests/unit/test_agent_benchmark.py" = 2177
+"tests/unit/test_benchmark_host_classifier.py" = 570
+"tests/unit/test_config_flow.py" = 3389
+"tests/unit/test_conversation.py" = 8087
+"tests/unit/test_entity_context.py" = 712
+"tests/unit/test_guard_rail.py" = 1066
+"tests/unit/test_ollama_client.py" = 711
+"tests/unit/test_preference_memory.py" = 524
+"tests/unit/test_response_cache.py" = 688
+"tests/unit/test_sensor.py" = 750
+"tests/unit/test_web_search_client.py" = 1190
+"tools/brand/generate_brand.py" = 261
+[tool.codespell]
+skip = "./.git,./.venv,./htmlcov,./mutants,./.mypy_cache,./.ruff_cache,./.hypothesis,uv.lock,*.log,*/languages/de.yaml,*/languages/es.yaml,*/languages/fr.yaml"
+ignore-words-list = "hass,unparseable,re-use,re-uses,re-declare,re-declares,runn,ans"
+
+# --------------------------------------------------------------------------- mutmut
+# Mutation testing (weekly in nightly.yml, or `uv sync --group mutation && uv run mutmut
+# run`). Only the pure-logic modules are mutated (programme item P4.5). Coverage, the
+# random order and the per-test timeout are off: mutmut times each mutant itself.
+[tool.mutmut]
+source_paths = ["custom_components/"]
+only_mutate = [
+    "custom_components/neuralbridge/router_decision.py",
+    "custom_components/neuralbridge/router_utils.py",
+    "custom_components/neuralbridge/circuit_breaker.py",
+    "custom_components/neuralbridge/response_cache.py",
+    "custom_components/neuralbridge/session_memory.py",
+]
+pytest_add_cli_args_test_selection = ["tests/unit"]
+# Files outside custom_components/ that the tests read (tests/ is copied by default).
+also_copy = ["hacs.json"]
+pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "--timeout=0"]

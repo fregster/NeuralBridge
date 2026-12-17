@@ -10,8 +10,8 @@ language:
 
 # ── Agent type selector labels ─────────────────────────────────────────────────
 agent_types:
-  home_assistant: "Home Assistant (Eingebaut)"
-  existing_integration: "Bestehende Integration (Gemini, ChatGPT, usw.)"
+  home_assistant: "HA Intent-Prozessor (Gerätesteuerung)"
+  integrated: "HA Konversationsagent (Gemini, Ollama, ChatGPT usw.)"
   ollama: "Ollama (Extern)"
   web_search: "Websuche (Echtzeit-Daten)"
 
@@ -59,6 +59,10 @@ placeholders:
     Geben Sie benutzerdefinierte Regex-Muster (eines pro Zeile) ein, um übereinstimmende Inhalte
     zu blockieren. Muster werden mit den integrierten Standards zusammengeführt. Leer lassen,
     um nur die Standards zu verwenden.
+  high_stakes_info: >-
+    Wenn aktiviert, werden Aktionen auf den ausgewählten HA-Domänen abgefangen und der Benutzer
+    wird gebeten, die Aktion zu bestätigen, bevor sie ausgeführt wird. Optional kann ein
+    Passwort für höhere Sicherheit verlangt werden.
 
 # ── Guard rail rule category labels ───────────────────────────────────────────
 guard_rail_categories:
@@ -86,6 +90,19 @@ router_fallbacks:
   skip_routing: "Skip routing (try all agents in priority order)"
   block: "Block the request"
 
+# ── Router failover plan selector labels ───────────────────────────────────────
+router_failover_modes:
+  primary_only: "Nur primär"
+  backup: "Primär + automatisches Backup"
+  priority_order: "Prioritätsreihenfolge (alle Router)"
+
+# ── Routing strategy selector labels ──────────────────────────────────────────
+routing_strategies:
+  default: "Standard (Benchmark-Ranking verwenden)"
+  fastest: "Schnellster"
+  most_capable: "Leistungsstärkster"
+  local_only: "Nur lokal"
+
 # ── Runtime response messages returned to the user ────────────────────────────
 responses:
   fallback: "Ich habe gerade Probleme, mich mit meinen KI-Agenten zu verbinden. Versuche, deine Anfrage umzuformulieren, oder überprüfe die Agenteneinstellungen."
@@ -96,6 +113,14 @@ responses:
   guard_rail_notify_ask: >-
     Diese Antwort könnte schädliche oder sensible Informationen enthalten.
     Möchten Sie fortfahren?
+  announce_confirmation: "Ansage an {count} Lautsprecher gesendet."
+  announce_no_tts: "Es ist keine Text-zu-Sprache (TTS)-Integration konfiguriert. Bitte eine TTS-Integration hinzufügen."
+  high_stakes_confirmation: "Bist du sicher? Diese Aktion kann nicht rückgängig gemacht werden. Bitte mit 'ja' oder 'nein' bestätigen."
+  high_stakes_passphrase_prompt: "Diese Aktion erfordert eine Bestätigung. Bitte sage dein Passwort, um fortzufahren."
+  high_stakes_cancelled: "Aktion abgebrochen."
+  reroute_web_search: "Einen Moment, ich suche das im Internet. "
+  reroute_agent: "Ich versuche es auf einem anderen Weg. "
+  compound_truncated: "Ich habe nur die ersten {count} Befehle ausgeführt. Bitte nenne die übrigen einzeln."
 
 # ── Language settings step ────────────────────────────────────────────────────
 language_settings:

@@ -1,26 +1,74 @@
-# NeuralBridge Project Context
+# NeuralBridge standards reference (long form)
 
-You are an expert Python developer specializing in **Home Assistant (HA) Core integrations**. You are helping build **NeuralBridge**, a priority-based AI routing service for Home Assistant's Assist pipeline.
+> **This is reference material.** [AGENTS.md](../AGENTS.md) is the authoritative rule set and wins
+> wherever this document disagrees. This file was `.github/.copilot-instructions.md` until
+> 2026-12-17; Copilot never loaded it because of the leading dot. Merging it with
+> `DEVELOPMENT_GUIDE.md` and `CODING_STANDARDS.md` is programme item P6.5.
 
 ## Project Vision
 
 NeuralBridge is a flexible conversation agent that routes requests through multiple AI agents based on priority:
-- **Priority 0:** Router/filter agents (optional) for classification and safety filtering
+- **Router agents:** Identified by `is_router=True` (any agent type). Setting `priority = 0` automatically enables this flag (legacy shortcut). Run before all processing agents to classify requests into a `RouterDecision`.
 - **Priority 1-100:** Processing agents tried in order (lower = higher priority)
 - **Automatic Failover:** If one agent fails, try the next
 
 ## Architecture
 
 ### Agent Types
-1. **Home Assistant (Built-in):** Local intent matching for device control
-2. **Existing Integration:** Connect to Gemini, ChatGPT, Claude, etc.
-3. **Ollama:** Self-hosted models via HTTP API
+
+> **CRITICAL — "Ollama" naming disambiguation (read before writing Ollama-related code):**
+>
+> The word "Ollama" is used in two completely separate contexts in this project.
+>
+> 1. **The HA Ollama integration** — configured under Settings → Devices & Services → Ollama
+>    inside Home Assistant.  This registers a **native HA conversation entity**.  NeuralBridge
+>    routes to it via HA's conversation service; it is an **`AGENT_TYPE_INTEGRATED`** agent —
+>    the user selects the entity in the config UI.  **This is how ~99% of HA users who run
+>    Ollama will have it configured.**
+>
+> 2. **`AGENT_TYPE_OLLAMA`** (`"ollama"`) — a direct HTTP connection to an Ollama server that
+>    **completely bypasses Home Assistant**.  NeuralBridge makes raw REST calls, injects its
+>    own system prompt, and manages the connection itself.  This is a **niche, low-usage
+>    path** for advanced setups where Ollama has deliberately NOT been configured as a HA
+>    integration.
+>
+> **When a user says "Ollama agent", assume they mean the HA Ollama integration
+> (`AGENT_TYPE_INTEGRATED`) unless they explicitly say "direct Ollama" or "NeuralBridge direct
+> connection".  Do NOT default to developing or suggesting `AGENT_TYPE_OLLAMA` code paths
+> when `AGENT_TYPE_INTEGRATED` is the correct answer.**
+
+There are four agent types.  The distinction between transport mechanisms is critical:
+
+| Type constant | Config value | Transport | Description |
+|---|---|---|---|
+| `AGENT_TYPE_LOCAL_HA` | `"home_assistant"` | HA conversation service | Routes **specifically** to `conversation.home_assistant` (the built-in HA intent processor) via HA's conversation service. This is the **device control** path: handles "turn the lights off"-style commands and returns `action_done`. Has `assist_mode` toggle to control whether non-device responses fall through. **Does NOT let you select a different entity — always uses the built-in HA intent processor.** |
+| `AGENT_TYPE_INTEGRATED` | `"existing_integration"` | HA conversation service | Routes to any **user-selected** HA conversation entity — the HA Ollama integration, Gemini, OpenAI Conversation, or any other HA-registered LLM. Same transport as `LOCAL_HA` but entity_id is user-configurable. No `assist_mode` filter (any non-empty response accepted). Receives verbosity hints. **Use this for Gemini, the HA Ollama integration, ChatGPT, etc.** |
+| `AGENT_TYPE_OLLAMA` | `"ollama"` | **Direct HTTP** to Ollama (bypasses HA) | Direct REST API connection to an Ollama server — **NOT the HA Ollama integration**. NeuralBridge owns the HTTP call, injects its own system prompt, and controls model parameters independently of HA. **NICHE / LOW-USAGE PATH — most deployments should use LOCAL_HA or EXISTING instead.** |
+| `AGENT_TYPE_WEB_SEARCH` | `"web_search"` | **Direct HTTP** to search API | Direct API query to an external search or AI service (e.g. Brave Search, Brave AI). Zero HA involvement — raw HTTP calls made by NeuralBridge's `WebSearchClient`. |
+
+**Key rule:** `local_ha=true` in a `RouterDecision` promotes `AGENT_TYPE_LOCAL_HA` agents.  A query classified `web_search=true` promotes `AGENT_TYPE_WEB_SEARCH` agents.  `AGENT_TYPE_OLLAMA` and `AGENT_TYPE_INTEGRATED` sit in between and handle general-knowledge questions.
+
+### The `assist_mode` Flag (LOCAL_HA only)
+
+The `assist_mode` boolean on an `AGENT_TYPE_LOCAL_HA` agent controls whether the built-in
+HA intent processor is used **exclusively for device control** or also for general Q&A.
+
+| `assist_mode` | Behaviour |
+|---|---|
+| `True` (default for LOCAL_HA) | Only accepts responses where HA successfully executed a home-control intent (`response_type == "action_done"`). Any response that is not a device action falls through to the next lower-priority agent — enabling "device commands go to HA; everything else goes to an LLM" routing. |
+| `False` | Accepts any non-empty response from the HA conversation service — appropriate when you want `conversation.home_assistant` to also answer general questions. |
+
+**Critical distinctions:**
+- **`AGENT_TYPE_LOCAL_HA`** always targets `conversation.home_assistant` (the built-in HA intent processor). It is the device-control path. Do NOT place Gemini, the HA Ollama integration, or ChatGPT here — use `AGENT_TYPE_INTEGRATED` for those.
+- **`AGENT_TYPE_INTEGRATED`** is what you configure for Gemini, the HA Ollama integration, OpenAI Conversation, etc. It accepts any HA conversation entity and has no `assist_mode` filter.
+- **`AGENT_TYPE_OLLAMA`** is a *direct HTTP* Ollama connection — it is **NOT** the HA Ollama integration. **Never confuse the two.**
+- **`AGENT_TYPE_WEB_SEARCH`** is a *direct* API call to Brave Search / Brave AI — Zero HA involvement.
 
 ### Routing Logic
 ```python
 1. Load configured agents from config entry
 2. Sort by priority (0 = highest)
-3. If priority 0 agents exist, check filters
+3. If is_router agents exist (is_router=True or priority==0), run router classification
 4. Try processing agents (priority 1+) in order
 5. Return first successful response
 6. Fallback if all fail
@@ -38,6 +86,7 @@ NeuralBridge/
 ├── .github/              # GitHub Actions, workflows, Copilot instructions
 ├── custom_components/    # Home Assistant integration code (main source)
 │   └── neuralbridge/     # Integration package
+│       ├── const/        # Constants package (one module per domain — see below)
 │       └── languages/    # Language/translation YAML files (en_gb = default)
 ├── tests/                # Test suite (unit + integration)
 │   ├── unit/             # Unit tests
@@ -47,8 +96,6 @@ NeuralBridge/
 │   ├── CODING_STANDARDS.md       # Coding standards quick reference
 │   ├── DEVELOPMENT_GUIDE.md      # Comprehensive development guide
 │   ├── CONFIGURATION_EXAMPLES.md # Configuration examples
-│   ├── IMPLEMENTATION_SUMMARY.md # Implementation summary
-│   ├── PROJECT_SETUP.md          # Project setup reference
 │   ├── STRUCTURE.md              # Directory structure reference
 │   ├── api/              # API documentation
 │   ├── architecture/     # Architecture diagrams and design docs
@@ -58,7 +105,8 @@ NeuralBridge/
 │   └── examples/         # Sample configurations
 ├── .gitignore            # Git ignore rules
 ├── .gitattributes        # Git attributes (if needed)
-├── CLAUDE.md             # Claude Code project instructions (MUST stay at root)
+├── AGENTS.md             # Agent rules, single source of truth (MUST stay at root)
+├── CLAUDE.md             # Imports AGENTS.md (MUST stay at root)
 ├── README.md             # Main project README (MUST stay at root)
 ├── LICENSE               # Project license
 ├── pyproject.toml        # Python project configuration
@@ -69,12 +117,45 @@ NeuralBridge/
 
 **Rules:**
 1. **NEVER** create new root-level directories (e.g., `planning/`, `scripts/`, `tools/`) without asking
-2. **NEVER** create new root-level `.md` files — `README.md` and `CLAUDE.md` are the ONLY markdown files permitted at the root
+2. **NEVER** create new root-level `.md` files — `README.md`, `AGENTS.md` and `CLAUDE.md` are the ONLY markdown files permitted at the root
 3. **ALWAYS** place documentation in `docs/` with appropriate subdirectories
 4. **ALWAYS** place tests in `tests/unit/` or `tests/integration/`
 5. **ALWAYS** place configuration examples in `config/examples/`
 6. **ALWAYS** place source code in `custom_components/neuralbridge/`
-7. If you need a new category, **ASK FIRST** before creating folders
+7. **NEVER** add new constants to `const/__init__.py` directly — always add them to the appropriate domain module in `const/` (see **Constants Package** below)
+8. If you need a new category, **ASK FIRST** before creating folders
+
+### Constants Package
+
+> **CRITICAL — No god-file constants.**
+> The old monolithic `const.py` has been replaced by `custom_components/neuralbridge/const/` — a package of focused domain modules.  **Never add constants directly to `const/__init__.py`** — that file only re-exports everything.
+
+#### Domain → file mapping
+
+| Domain | File | What belongs here |
+|---|---|---|
+| Core identity, agent types, hass.data, priorities, messages | `const/core.py` | `DOMAIN`, `AGENT_TYPE_*`, `STORAGE_*`, `PRIORITY_*`, `DATA_*`, `SIGNAL_STATS_*`, `SERVICE_CLEAR_CONVERSATION`, `MSG_*`, `FALLBACK_*` |
+| Per-agent config | `const/agent.py` | `CONF_AGENT_*`, `CONF_SYSTEM_PROMPT`, `CONF_DEFAULT_PROMPT`, `CONF_IS_ROUTER`, `CONF_MAX_RETRIES`, `CANNOT_ANSWER_*`, circuit breaker defaults |
+| Guard rails | `const/guard_rail.py` | `CONF_GUARD_RAIL_*`, `GUARD_RAIL_ACTION_*`, `GUARD_RAIL_CATEGORY_*`, `EVENT_GUARD_RAIL_*` |
+| Router / classification | `const/router.py` | `ROUTER_CLASSIFICATION_PROMPT`, `ROUTER_RESPONSE_KEY_*`, `CONF_ROUTER_*`, `ROUTING_STRATEGY_*`, `VALID_ROUTER_*` |
+| Web search | `const/web_search.py` | `SEARCH_PROVIDER_*`, `CONF_SEARCH_*`, `DEFAULT_SEARCH_*` |
+| Benchmark profiling (F14) | `const/benchmark.py` | `BENCHMARK_*`, `CONF_BENCHMARK_*`, `EVENT_BENCHMARK_*`, `DATA_BENCHMARKER` |
+| Preference learning (F15) | `const/preference.py` | `CONF_PREFERENCE_*`, `CONF_ADAPTIVE_LEARNING_*`, `PREFERENCE_*`, `DATA_PREFERENCE_*`, `SERVICE_CLEAR_PREFERENCES`, `EVENT_PREFERENCE_*`, `SIGNAL_PREFERENCES_*` |
+| Feature toggles (F2/4/6/9/10/11) | `const/features.py` | `CONF_ANNOUNCE_*`, `CONF_HIGH_STAKES_*`, `CONF_RESPONSE_CACHE_*`, `CONF_RESPONSE_VERBOSITY`, `VERBOSITY_*`, `CONF_FORCE_RESPONSE_*`, `CONF_SPLIT_COMPOUND_*`, `COMPOUND_*`, `CONF_ENABLE_HOME_CONTROL`, events for announce/high-stakes |
+
+#### Adding a new constant — checklist
+
+1. Identify the correct domain file from the table above.
+2. Add the constant to that file (with a `Final` type annotation).
+3. Add the name to the explicit import list and `__all__` in `const/__init__.py`.
+4. Run `make check` to confirm no import or type errors.
+
+#### Adding a brand-new domain
+
+If a new feature introduces constants that do not cleanly fit any existing domain:
+1. Create `const/<new_domain>.py` following the style of existing modules.
+2. Import and re-export everything in `const/__init__.py`.
+3. Update this table.
 
 **Documentation Organization:**
 - Architecture docs → `docs/architecture/`
@@ -83,12 +164,16 @@ NeuralBridge/
 - Quick start guide → `docs/user-guide/quick-start.md`
 - Planning/design → `docs/planning/` (requirements, milestones, design decisions)
 - Development guides → `docs/` (e.g., `docs/DEVELOPMENT_GUIDE.md`, `docs/CODING_STANDARDS.md`)
-- Project summaries → `docs/` (e.g., `docs/IMPLEMENTATION_SUMMARY.md`, `docs/PROJECT_SETUP.md`)
 
 ## Technical Requirements
 
 ### Python Standards
-- **Python Version:** 3.11+ (use modern syntax)
+
+> **Versions:** see the *Quick start* section of [AGENTS.md](../AGENTS.md). In short, the test
+> venv is Python 3.13 with HA 2026.2.3, production runs HA 2026.12 on Python 3.14, and the
+> minimum version is open decision D1. The old rule "Python 3.13 is the only supported
+> runtime" stopped being true when HA dropped 3.13 in 2026.3.
+
 - **Async First:** All I/O must be async (network, file, HA services)
 - **Type Hints:** Full PEP 484 type hints on all functions (required, not optional)
 - **Type Checking:** Code must pass `mypy --strict`
@@ -104,16 +189,46 @@ NeuralBridge/
 
 **Target: 100% Unit Test Coverage**
 
-#### Lint-First Test Workflow (MANDATORY)
+#### Toolchain (CRITICAL — always use `make`, never system tools)
+
+> **NEVER** run `python3`, `pytest`, `black`, `ruff`, or `mypy` directly from the system PATH.
+> The system may have Python 3.12 on `$PATH` which has an incompatible `homeassistant` version.
+> **ALWAYS** use `make` targets, which internally use `.venv/bin/python -m <tool>` (Python 3.13).
+
+```bash
+# ✅ CORRECT — always use make
+make check        # full pre-commit suite: lint → format-check → type → test
+make lint         # ruff only
+make format       # black + ruff --fix
+make type         # mypy strict
+make test         # pytest with 100% coverage gate
+
+# ✅ Also acceptable when make targets are unavailable
+.venv/bin/python -m pytest ...
+.venv/bin/python -m ruff check ...
+.venv/bin/python -m black ...
+.venv/bin/python -m mypy ...
+
+# ❌ FORBIDDEN — may silently use Python 3.12 and corrupt test results
+pytest            # system pytest (Python 3.12)
+python3 -m pytest # system python3 may not have homeassistant installed
+ruff check        # system ruff (wrong target-version)
+black .           # system black (wrong target-version)
+```
+
+### Lint-First Test Workflow (MANDATORY)
 
 **Run ruff BEFORE running or committing tests.** This prevents lint failures from blocking CI after tests pass locally.
 
 ```bash
 # Step 1 — Lint (must be clean before proceeding)
-ruff check custom_components tests
+make lint
 
 # Step 2 — Run tests only after lint is clean
-pytest --cov --cov-fail-under=100
+make test
+
+# Or run the full suite in one go (preferred)
+make check
 ```
 
 **Never commit a test file that fails `ruff check`.** Common ruff violations in test files to prevent:
@@ -157,9 +272,11 @@ Every function, method, and code path MUST have tests:
        # Act: Call the function
        # Assert: Verify expected results
 
+
    async def test_function_name_error_case(hass, mock_config_entry):
        """Test function handles errors correctly."""
        # Test error handling
+
 
    async def test_function_name_edge_case(hass, mock_config_entry):
        """Test function with edge case input."""
@@ -182,6 +299,61 @@ Every function, method, and code path MUST have tests:
    - ✅ All edge cases (None, empty strings, invalid data)
    - ✅ All async operations
    - ✅ All cleanup/teardown logic
+
+## Terminal Command Guidelines
+
+The VS Code Copilot terminal tool has specific failure modes that must be avoided
+to prevent the shell entering stuck/dquote states mid-session.
+
+### What Fails (NEVER use these patterns)
+
+| Pattern | Why it fails |
+|---------|-------------|
+| `git commit -m "..."` with embedded newlines | Shell tokenises the multi-line string incorrectly, drops into `dquote>` prompt |
+| `heredoc` (`<< 'EOF' ... EOF`) | Tool escaping corrupts content; shell often enters stuck `heredoc>` state |
+| `python3 -c "..."` with multi-line triple-quoted strings | Same dquote corruption as above |
+| `printf '...'` with single-quotes inside the string | Single-quote terminates the outer quotes, breaking the command |
+| Chaining `&&` after any of the above | Corruption propagates to subsequent commands in the same call |
+
+### What Works (ALWAYS use these patterns)
+
+**Multi-line text to a file** — write a Python script and run it:
+
+```python
+# /tmp/write_file.py  (create with create_file tool, then run)
+with open("/tmp/target.txt", "w") as f:
+    f.write("line one\n")
+    f.write("line two\n")
+```
+
+```bash
+python3 /tmp/write_file.py
+```
+
+**Git commit with a long/multi-line message** — write the message to a file first:
+
+```bash
+# write message with a python script, then:
+git commit -F /tmp/commit_msg.txt
+```
+
+**Short single-line git commit** — only safe when the message fits on one line with no special characters:
+
+```bash
+git commit -m "fix: short one-line message"
+```
+
+**One-liner Python** — only safe for truly trivial, single-expression commands:
+
+```bash
+python3 -c "print('hello')"   # fine
+```
+
+### Temp File Hygiene
+
+- Clean up all `/tmp/` files created during a task before finishing.
+- After a `pre-commit` hook auto-fixes files, always `git add <fixed-file>` and retry.
+- If a commit fails due to pre-commit hooks, the staged index is preserved — just fix and retry.
 
 ## Code Quality Standards (SonarQube Compliance)
 
@@ -229,6 +401,7 @@ def process_url(url: str) -> str:
         raise ValueError("URL must be http or https")
     # Additional validation...
     return url.strip()
+
 
 # Bad: Assumes input is valid
 def process_url(url: str) -> str:
@@ -286,7 +459,7 @@ async def try_agent(agent_config: dict, input: ConversationInput) -> Result | No
 
     if agent_type == AGENT_TYPE_OLLAMA:
         return await self._process_ollama(agent_config, input)
-    if agent_type == AGENT_TYPE_EXISTING:
+    if agent_type == AGENT_TYPE_INTEGRATED:
         return await self._process_existing(agent_config, input)
 
     _LOGGER.error("Unknown agent type: %s", agent_type)
@@ -338,6 +511,7 @@ async def async_process(self, user_input: ConversationInput) -> ConversationResu
 
     return await self._try_processing_agents(agents, user_input)
 
+
 # Bad: One giant function doing everything (100+ lines)
 ```
 
@@ -371,12 +545,17 @@ result = await self.hass.services.async_call(
 
 # Good: Break long strings
 error_message = (
-    "Failed to connect to Ollama at {url}. "
-    "Please check the URL and ensure Ollama is running."
+    "Failed to connect to Ollama at {url}. Please check the URL and ensure Ollama is running."
 )
 
 # Bad: Too long
-result = await self.hass.services.async_call(CONVERSATION_DOMAIN, "process", {"text": user_input.text, "agent_id": entity_id, "conversation_id": user_input.conversation_id}, blocking=True, return_response=True)
+result = await self.hass.services.async_call(
+    CONVERSATION_DOMAIN,
+    "process",
+    {"text": user_input.text, "agent_id": entity_id, "conversation_id": user_input.conversation_id},
+    blocking=True,
+    return_response=True,
+)
 ```
 
 ## Code Style & Formatting
@@ -392,7 +571,7 @@ result = await self.hass.services.async_call(CONVERSATION_DOMAIN, "process", {"t
 ```toml
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py313"
 
 [tool.ruff.lint]
 select = [
@@ -549,8 +728,7 @@ _LOGGER.debug("All agents failed!")  # Should be WARNING/ERROR
 
 ```python
 # Good: Safe logging
-_LOGGER.debug("Ollama request to %s with model %s",
-              sanitize_url(url), model_name)
+_LOGGER.debug("Ollama request to %s with model %s", sanitize_url(url), model_name)
 
 # Bad: Exposes secrets
 _LOGGER.debug("Ollama request: %s", full_request_with_api_key)
@@ -568,6 +746,7 @@ async def fetch_multiple(urls: list[str]) -> list[str]:
     """Fetch multiple URLs concurrently."""
     tasks = [fetch_one(url) for url in urls]
     return await asyncio.gather(*tasks, return_exceptions=True)
+
 
 # Bad: Sequential when could be parallel
 async def fetch_multiple(urls: list[str]) -> list[str]:
@@ -599,6 +778,7 @@ async def async_will_remove_from_hass(self) -> None:
         await client.close()
     self._ollama_clients.clear()
 
+
 # Bad: No cleanup (leaks resources)
 ```
 
@@ -607,14 +787,13 @@ async def async_will_remove_from_hass(self) -> None:
 ### Config Validation
 ```python
 # Use voluptuous for schema validation
-AGENT_SCHEMA = vol.Schema({
-    vol.Required(CONF_AGENT_NAME): cv.string,
-    vol.Required(CONF_PRIORITY): vol.All(
-        vol.Coerce(int),
-        vol.Range(min=0, max=100)
-    ),
-    vol.Optional(CONF_TIMEOUT, default=30): cv.positive_int,
-})
+AGENT_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_AGENT_NAME): cv.string,
+        vol.Required(CONF_PRIORITY): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+        vol.Optional(CONF_TIMEOUT, default=30): cv.positive_int,
+    }
+)
 ```
 
 ### Entity Lifecycle
@@ -685,7 +864,7 @@ British English spelling rules apply — check carefully:
 
 ```python
 # In NeuralBridgeOptionsFlowHandler
-label = self._s("agent_types", "ollama")          # → "Ollama (External)"
+label = self._s("agent_types", "ollama")  # → "Ollama (External)"
 status = self._s("agent_management", "status_enabled")  # → "✓ Enabled"
 ```
 

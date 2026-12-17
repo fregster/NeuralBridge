@@ -14,18 +14,25 @@ from homeassistant import config_entries
 from homeassistant.components.conversation import DOMAIN as CONVERSATION_DOMAIN
 from homeassistant.core import callback
 from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .agent_benchmark import BenchmarkStatus
 from .const import (
-    AGENT_TYPE_EXISTING,
+    AGENT_TYPE_INTEGRATED,
     AGENT_TYPE_LOCAL_HA,
     AGENT_TYPE_OLLAMA,
     AGENT_TYPE_WEB_SEARCH,
     CONF_AGENT_ASSIST_MODE,
     CONF_AGENT_CACHE_ENABLED,
     CONF_AGENT_ENABLED,
+    CONF_AGENT_MAX_COMPLEXITY,
+    CONF_AGENT_MIN_COMPLEXITY,
     CONF_AGENT_NAME,
     CONF_AGENT_TYPE,
     CONF_AGENTS,
+    CONF_BENCHMARK_DEBUG_LOGGING,
+    CONF_BENCHMARK_INTER_PROBE_DELAY,
+    CONF_BENCHMARK_WARM_UP_DELAY,
     CONF_DEFAULT_PROMPT,
     CONF_ENABLE_HOME_CONTROL,
     CONF_ENTITY_ID,
@@ -37,6 +44,10 @@ from .const import (
     CONF_GUARD_RAIL_ENABLED_FOR_AGENT,
     CONF_GUARD_RAIL_RULES,
     CONF_GUARD_RAIL_USE_DETOXIFY,
+    CONF_HIGH_STAKES_DOMAINS,
+    CONF_HIGH_STAKES_ENABLED,
+    CONF_HIGH_STAKES_SECRET,
+    CONF_HIGH_STAKES_SECRET_ENABLED,
     CONF_IS_ROUTER,
     CONF_LANGUAGE,
     CONF_MAX_RETRIES,
@@ -44,9 +55,11 @@ from .const import (
     CONF_OLLAMA_URL,
     CONF_PRIORITY,
     CONF_RESPONSE_CACHE_ENABLED,
+    CONF_RESPONSE_CACHE_SEMANTIC,
     CONF_RESPONSE_CACHE_TTL,
     CONF_RETRY_BASE_DELAY,
     CONF_ROUTER_CUSTOM_PROMPT,
+    CONF_ROUTER_FAILOVER_MODE,
     CONF_ROUTER_FALLBACK,
     CONF_ROUTER_LOG_LEVEL,
     CONF_SEARCH_ANSWERS_API_KEY,
@@ -54,11 +67,22 @@ from .const import (
     CONF_SEARCH_MAX_SNIPPET_LEN,
     CONF_SEARCH_PROVIDER,
     CONF_SEARCH_RESULT_COUNT,
+    CONF_SEMANTIC_CACHE_TTL,
+    CONF_SPLIT_COMPOUND_COMMANDS,
+    CONF_STRATEGY_FACTUAL,
+    CONF_STRATEGY_INSTRUCTION_FOLLOWING,
+    CONF_STRATEGY_MEMORY,
+    CONF_STRATEGY_REASONING,
+    CONF_STRATEGY_SMART_HOME_INTENT,
     CONF_SYSTEM_PROMPT,
     CONF_TIMEOUT,
-    DATA_RESPONSE_CACHE,
     DEFAULT_AGENT_CACHE_ENABLED,
     DEFAULT_AGENT_ENABLED,
+    DEFAULT_AGENT_MAX_COMPLEXITY,
+    DEFAULT_AGENT_MIN_COMPLEXITY,
+    DEFAULT_BENCHMARK_DEBUG_LOGGING,
+    DEFAULT_BENCHMARK_INTER_PROBE_DELAY,
+    DEFAULT_BENCHMARK_WARM_UP_DELAY,
     DEFAULT_DEFAULT_PROMPT,
     DEFAULT_ENABLE_HOME_CONTROL,
     DEFAULT_FORCE_RESPONSE_LANGUAGE,
@@ -68,21 +92,29 @@ from .const import (
     DEFAULT_GUARD_RAIL_ENABLED,
     DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
     DEFAULT_GUARD_RAIL_USE_DETOXIFY,
+    DEFAULT_HIGH_STAKES_DOMAINS,
+    DEFAULT_HIGH_STAKES_ENABLED,
+    DEFAULT_HIGH_STAKES_SECRET,
+    DEFAULT_HIGH_STAKES_SECRET_ENABLED,
     DEFAULT_IS_ROUTER,
     DEFAULT_LANGUAGE,
     DEFAULT_MAX_RETRIES,
     DEFAULT_OLLAMA_URL,
     DEFAULT_PRIORITY,
     DEFAULT_RESPONSE_CACHE_ENABLED,
+    DEFAULT_RESPONSE_CACHE_SEMANTIC,
     DEFAULT_RESPONSE_CACHE_TTL,
     DEFAULT_RETRY_BASE_DELAY,
     DEFAULT_ROUTER_CUSTOM_PROMPT,
+    DEFAULT_ROUTER_FAILOVER_MODE,
     DEFAULT_ROUTER_FALLBACK,
     DEFAULT_ROUTER_LOG_LEVEL,
     DEFAULT_ROUTER_TIMEOUT,
     DEFAULT_SEARCH_MAX_SNIPPET_LEN,
     DEFAULT_SEARCH_RESULT_COUNT,
     DEFAULT_SEARCH_TIMEOUT,
+    DEFAULT_SEMANTIC_CACHE_TTL,
+    DEFAULT_SPLIT_COMPOUND_COMMANDS,
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_TIMEOUT,
     DOMAIN,
@@ -96,6 +128,9 @@ from .const import (
     PRIORITY_MAX,
     PRIORITY_MIN_PROCESSING,
     PRIORITY_ROUTER,
+    ROUTER_FAILOVER_BACKUP,
+    ROUTER_FAILOVER_PRIMARY_ONLY,
+    ROUTER_FAILOVER_PRIORITY_ORDER,
     ROUTER_FALLBACK_BLOCK,
     ROUTER_FALLBACK_DEFAULT_COMPLEXITY,
     ROUTER_FALLBACK_SKIP_ROUTING,
@@ -103,15 +138,22 @@ from .const import (
     ROUTER_LOG_LEVEL_DEBUG,
     ROUTER_LOG_LEVEL_DEBUG_QUERY,
     ROUTER_LOG_LEVEL_NONE,
+    ROUTING_STRATEGY_DEFAULT,
+    ROUTING_STRATEGY_FASTEST,
+    ROUTING_STRATEGY_LOCAL_ONLY,
+    ROUTING_STRATEGY_MOST_CAPABLE,
     SEARCH_PROVIDER_BRAVE,
     SEARCH_PROVIDER_BRAVE_ANSWERS,
     SEARCH_PROVIDER_BRAVE_COMBINED,
     SEARCH_PROVIDERS,
 )
 from .languages_loader import get_string, list_available_languages
+from .runtime_data import get_runtime_data
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigFlowResult
+
+    from .agent_benchmark import AgentBenchmarker
 
 _LOGGER = logging.getLogger(__name__)
 _HTTP_OK = 200
@@ -136,7 +178,7 @@ class NeuralBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user",
             data_schema=vol.Schema({}),
-            description_placeholders={"docs_url": "https://github.com/pfrye/NeuralBridge"},
+            description_placeholders={"docs_url": "https://github.com/fregster/NeuralBridge"},
         )
 
     @staticmethod
@@ -186,11 +228,130 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                 "configure_routing_agent",
                 "manage_agents",
                 "configure_guard_rails",
+                "configure_high_stakes",
                 "advanced_settings",
                 "language_settings",
+                "run_benchmarks_now",
                 "done",
             ],
         )
+
+    # ── Benchmark live view ───────────────────────────────────────────────────
+
+    async def async_step_run_benchmarks_now(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Launch benchmarks for all eligible agents and show a live status view.
+
+        First visit (user_input=None): fires background benchmark tasks for every
+        Ollama / EXISTING agent immediately (no warm-up delay), then shows the
+        current profile status.
+
+        Subsequent visits (form submitted): re-reads profiles to refresh the
+        status display.  When *back_to_menu* is checked the flow returns to the
+        main menu.
+
+        Args:
+            user_input: Form submission data, or ``None`` on first visit.
+
+        Returns:
+            Form result with live status table in description_placeholders.
+        """
+        if user_input is not None and user_input.get("back_to_menu", False):
+            return await self.async_step_init()
+
+        runtime = get_runtime_data(self.config_entry)
+        benchmarker: AgentBenchmarker | None = runtime.benchmarker if runtime else None
+        agents: list[dict[str, Any]] = list(self.config_entry.data.get(CONF_AGENTS, []))
+        skippable = {AGENT_TYPE_LOCAL_HA, AGENT_TYPE_WEB_SEARCH}
+
+        # On first visit: fire immediate benchmark tasks (bypass warm-up delay)
+        if user_input is None and benchmarker is not None:
+            for agent_cfg in agents:
+                agent_id: str = agent_cfg.get("id", "")
+                agent_type: str = agent_cfg.get(CONF_AGENT_TYPE, "")
+                if not agent_id or agent_type in skippable:
+                    continue
+                benchmarker.cancel_pending(agent_id)
+                benchmarker.ensure_profile(agent_cfg)
+                self.config_entry.async_create_background_task(
+                    self.hass,
+                    benchmarker.async_run_benchmark(agent_id, agent_cfg),
+                    f"neuralbridge benchmark {agent_id}",
+                )
+
+        status_table = self._build_benchmark_status_table(benchmarker, agents)
+
+        return self.async_show_form(
+            step_id="run_benchmarks_now",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional("back_to_menu", default=False): selector.BooleanSelector(),
+                }
+            ),
+            description_placeholders={"status_table": status_table},
+        )
+
+    @staticmethod
+    def _build_benchmark_status_table(
+        benchmarker: AgentBenchmarker | None,
+        agents: list[dict[str, Any]],
+    ) -> str:
+        """Build a markdown status table for the benchmark progress display.
+
+        Args:
+            benchmarker: The :class:`AgentBenchmarker` instance, or ``None``.
+            agents:       List of agent configuration dicts.
+
+        Returns:
+            A markdown table string suitable for use in ``description_placeholders``.
+        """
+        _status_icons: dict[BenchmarkStatus, str] = {
+            BenchmarkStatus.PENDING: "⏳",
+            BenchmarkStatus.SCHEDULED: "⏳",
+            BenchmarkStatus.RUNNING: "⚙️",
+            BenchmarkStatus.COMPLETE: "✅",
+            BenchmarkStatus.FAILED: "❌",
+            BenchmarkStatus.SKIPPED: "⏭️",
+        }
+
+        if benchmarker is None:
+            return "*Benchmark system unavailable.*"
+
+        rows: list[str] = []
+        for agent in agents:
+            agent_id: str = agent.get("id", "")
+            agent_name: str = agent.get(CONF_AGENT_NAME, "Unknown")
+            agent_type: str = agent.get(CONF_AGENT_TYPE, "")
+
+            if agent_type in (AGENT_TYPE_LOCAL_HA, AGENT_TYPE_WEB_SEARCH):
+                rows.append(f"| {agent_name} | ⏭️ Skipped | — | — |")
+                continue
+
+            profile = benchmarker.get_profile(agent_id)
+            if profile is None:
+                rows.append(f"| {agent_name} | ⏳ Pending | — | — |")
+                continue
+
+            icon = _status_icons.get(profile.status, "?")
+            status_label = profile.status.value.title()
+            score = (
+                f"{profile.capability_score}/27" if profile.capability_score is not None else "—"
+            )
+            latency = (
+                f"{int(profile.median_latency_ms)} ms"
+                if profile.median_latency_ms is not None
+                else "—"
+            )
+            rows.append(f"| {agent_name} | {icon} {status_label} | {score} | {latency} |")
+
+        if not rows:
+            return "*No agents configured.*"
+
+        header = (
+            "| Agent | Status | Score | p50 Latency |\n|-------|--------|-------|-------------|\n"
+        )
+        return header + "\n".join(rows)
 
     # ── Legacy migration ──────────────────────────────────────────────────────
 
@@ -320,7 +481,7 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                 updated: dict[str, Any] = {
                     **base,
                     "id": agent_id or str(uuid4()),
-                    CONF_AGENT_TYPE: AGENT_TYPE_EXISTING,
+                    CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
                     CONF_IS_ROUTER: True,
                     CONF_PRIORITY: PRIORITY_ROUTER,
                     CONF_AGENT_ENABLED: user_input.get(CONF_AGENT_ENABLED, DEFAULT_AGENT_ENABLED),
@@ -333,6 +494,25 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                     CONF_ROUTER_CUSTOM_PROMPT: custom_prompt,
                     CONF_ROUTER_FALLBACK: user_input.get(
                         CONF_ROUTER_FALLBACK, DEFAULT_ROUTER_FALLBACK
+                    ),
+                    CONF_ROUTER_FAILOVER_MODE: user_input.get(
+                        CONF_ROUTER_FAILOVER_MODE, DEFAULT_ROUTER_FAILOVER_MODE
+                    ),
+                    # Dimension-aware routing strategies
+                    CONF_STRATEGY_REASONING: user_input.get(
+                        CONF_STRATEGY_REASONING, ROUTING_STRATEGY_DEFAULT
+                    ),
+                    CONF_STRATEGY_INSTRUCTION_FOLLOWING: user_input.get(
+                        CONF_STRATEGY_INSTRUCTION_FOLLOWING, ROUTING_STRATEGY_DEFAULT
+                    ),
+                    CONF_STRATEGY_SMART_HOME_INTENT: user_input.get(
+                        CONF_STRATEGY_SMART_HOME_INTENT, ROUTING_STRATEGY_DEFAULT
+                    ),
+                    CONF_STRATEGY_FACTUAL: user_input.get(
+                        CONF_STRATEGY_FACTUAL, ROUTING_STRATEGY_DEFAULT
+                    ),
+                    CONF_STRATEGY_MEMORY: user_input.get(
+                        CONF_STRATEGY_MEMORY, ROUTING_STRATEGY_DEFAULT
                     ),
                     # Routing agents never use the response cache or guard rails
                     CONF_AGENT_CACHE_ENABLED: False,
@@ -359,6 +539,24 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
             CONF_ROUTER_CUSTOM_PROMPT, DEFAULT_ROUTER_CUSTOM_PROMPT
         )
         default_fallback = (existing or {}).get(CONF_ROUTER_FALLBACK, DEFAULT_ROUTER_FALLBACK)
+        default_failover_mode = (existing or {}).get(
+            CONF_ROUTER_FAILOVER_MODE, DEFAULT_ROUTER_FAILOVER_MODE
+        )
+        default_strategy_reasoning = (existing or {}).get(
+            CONF_STRATEGY_REASONING, ROUTING_STRATEGY_DEFAULT
+        )
+        default_strategy_instruction = (existing or {}).get(
+            CONF_STRATEGY_INSTRUCTION_FOLLOWING, ROUTING_STRATEGY_DEFAULT
+        )
+        default_strategy_smart_home = (existing or {}).get(
+            CONF_STRATEGY_SMART_HOME_INTENT, ROUTING_STRATEGY_DEFAULT
+        )
+        default_strategy_factual = (existing or {}).get(
+            CONF_STRATEGY_FACTUAL, ROUTING_STRATEGY_DEFAULT
+        )
+        default_strategy_memory = (existing or {}).get(
+            CONF_STRATEGY_MEMORY, ROUTING_STRATEGY_DEFAULT
+        )
 
         log_level_options: list[selector.SelectOptionDict] = [
             {
@@ -399,6 +597,25 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                 "label": self._s("router_fallbacks", "block") or "Block the request",
             },
         ]
+        failover_mode_options: list[selector.SelectOptionDict] = [
+            {
+                "value": ROUTER_FAILOVER_PRIMARY_ONLY,
+                "label": (self._s("router_failover_modes", "primary_only") or "Primary only"),
+            },
+            {
+                "value": ROUTER_FAILOVER_BACKUP,
+                "label": (
+                    self._s("router_failover_modes", "backup") or "Primary + automatic backup"
+                ),
+            },
+            {
+                "value": ROUTER_FAILOVER_PRIORITY_ORDER,
+                "label": (
+                    self._s("router_failover_modes", "priority_order")
+                    or "Priority order (all routers)"
+                ),
+            },
+        ]
 
         schema_fields: dict[Any, Any] = {
             vol.Required(CONF_AGENT_NAME, default=default_name): str,
@@ -415,6 +632,24 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
         schema_fields[entity_field] = selector.EntitySelector(
             selector.EntitySelectorConfig(domain=CONVERSATION_DOMAIN)
         )
+        strategy_options: list[selector.SelectOptionDict] = [
+            {
+                "value": ROUTING_STRATEGY_DEFAULT,
+                "label": self._s("routing_strategies", "default") or "Default",
+            },
+            {
+                "value": ROUTING_STRATEGY_FASTEST,
+                "label": self._s("routing_strategies", "fastest") or "Fastest",
+            },
+            {
+                "value": ROUTING_STRATEGY_MOST_CAPABLE,
+                "label": self._s("routing_strategies", "most_capable") or "Most capable",
+            },
+            {
+                "value": ROUTING_STRATEGY_LOCAL_ONLY,
+                "label": self._s("routing_strategies", "local_only") or "Local only",
+            },
+        ]
         schema_fields.update(
             {
                 vol.Optional(CONF_TIMEOUT, default=default_timeout): selector.NumberSelector(
@@ -448,6 +683,54 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
+                vol.Optional(
+                    CONF_ROUTER_FAILOVER_MODE, default=default_failover_mode
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=failover_mode_options,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_STRATEGY_REASONING, default=default_strategy_reasoning
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=strategy_options,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_STRATEGY_INSTRUCTION_FOLLOWING, default=default_strategy_instruction
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=strategy_options,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_STRATEGY_SMART_HOME_INTENT, default=default_strategy_smart_home
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=strategy_options,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_STRATEGY_FACTUAL, default=default_strategy_factual
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=strategy_options,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_STRATEGY_MEMORY, default=default_strategy_memory
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=strategy_options,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
             }
         )
         if is_editing:
@@ -473,8 +756,8 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
 
             if user_input[CONF_AGENT_TYPE] == AGENT_TYPE_OLLAMA:
                 return await self.async_step_configure_ollama()
-            if user_input[CONF_AGENT_TYPE] == AGENT_TYPE_EXISTING:
-                return await self.async_step_configure_existing()
+            if user_input[CONF_AGENT_TYPE] == AGENT_TYPE_INTEGRATED:
+                return await self.async_step_configure_integrated()
             if user_input[CONF_AGENT_TYPE] == AGENT_TYPE_WEB_SEARCH:
                 return await self.async_step_configure_web_search()
             return await self.async_step_configure_local()
@@ -491,8 +774,8 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                                     "label": self._s("agent_types", "home_assistant"),
                                 },
                                 {
-                                    "value": AGENT_TYPE_EXISTING,
-                                    "label": self._s("agent_types", "existing_integration"),
+                                    "value": AGENT_TYPE_INTEGRATED,
+                                    "label": self._s("agent_types", "integrated"),
                                 },
                                 {
                                     "value": AGENT_TYPE_OLLAMA,
@@ -527,10 +810,10 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
             return "invalid_url_scheme"
 
         try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.get(f"{url}/api/tags", timeout=aiohttp.ClientTimeout(total=5)) as response,
-            ):
+            session = async_get_clientsession(self.hass)
+            async with session.get(
+                f"{url}/api/tags", timeout=aiohttp.ClientTimeout(total=5)
+            ) as response:
                 if response.status != _HTTP_OK:
                     return "cannot_connect"
                 data = await response.json()
@@ -583,6 +866,12 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                             else False
                         ),
                     ),
+                    CONF_AGENT_MIN_COMPLEXITY: int(
+                        user_input.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY)
+                    ),
+                    CONF_AGENT_MAX_COMPLEXITY: int(
+                        user_input.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY)
+                    ),
                 }
 
                 agents = list(self.config_entry.data.get(CONF_AGENTS, []))
@@ -629,6 +918,20 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_GUARD_RAIL_ENABLED_FOR_AGENT,
                         default=DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
                     ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_AGENT_MIN_COMPLEXITY, default=DEFAULT_AGENT_MIN_COMPLEXITY
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_AGENT_MAX_COMPLEXITY, default=DEFAULT_AGENT_MAX_COMPLEXITY
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
                 }
             ),
             errors=errors,
@@ -639,7 +942,7 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
 
     # ── Configure existing integration ────────────────────────────────────────
 
-    async def async_step_configure_existing(
+    async def async_step_configure_integrated(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Configure existing integration agent."""
@@ -647,7 +950,7 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
             agent_id = str(uuid4())
             agent_config = {
                 "id": agent_id,
-                CONF_AGENT_TYPE: AGENT_TYPE_EXISTING,
+                CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
                 CONF_AGENT_ENABLED: DEFAULT_AGENT_ENABLED,
                 CONF_AGENT_NAME: user_input[CONF_AGENT_NAME],
                 CONF_PRIORITY: user_input[CONF_PRIORITY],
@@ -664,6 +967,12 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                         else False
                     ),
                 ),
+                CONF_AGENT_MIN_COMPLEXITY: int(
+                    user_input.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY)
+                ),
+                CONF_AGENT_MAX_COMPLEXITY: int(
+                    user_input.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY)
+                ),
             }
 
             agents = list(self.config_entry.data.get(CONF_AGENTS, []))
@@ -675,7 +984,7 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
             return await self.async_step_init()
 
         return self.async_show_form(
-            step_id="configure_existing",
+            step_id="configure_integrated",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_AGENT_NAME): str,
@@ -705,6 +1014,20 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_GUARD_RAIL_ENABLED_FOR_AGENT,
                         default=DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
                     ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_AGENT_MIN_COMPLEXITY, default=DEFAULT_AGENT_MIN_COMPLEXITY
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_AGENT_MAX_COMPLEXITY, default=DEFAULT_AGENT_MAX_COMPLEXITY
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
                 }
             ),
             description_placeholders={
@@ -739,6 +1062,12 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                         if user_input[CONF_PRIORITY] > 0
                         else False
                     ),
+                ),
+                CONF_AGENT_MIN_COMPLEXITY: int(
+                    user_input.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY)
+                ),
+                CONF_AGENT_MAX_COMPLEXITY: int(
+                    user_input.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY)
                 ),
             }
 
@@ -781,6 +1110,20 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_GUARD_RAIL_ENABLED_FOR_AGENT,
                         default=DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
                     ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_AGENT_MIN_COMPLEXITY, default=DEFAULT_AGENT_MIN_COMPLEXITY
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_AGENT_MAX_COMPLEXITY, default=DEFAULT_AGENT_MAX_COMPLEXITY
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
                 }
             ),
             description_placeholders={
@@ -843,15 +1186,13 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
         }
         params: dict[str, Any] = {"q": "test", "count": 1}
         try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.get(
-                    "https://api.search.brave.com/res/v1/web/search",
-                    params=params,
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=10),
-                ) as response,
-            ):
+            session = async_get_clientsession(self.hass)
+            async with session.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                params=params,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as response:
                 if response.status == _HTTP_OK:
                     return None
                 if response.status in (401, 403):
@@ -878,15 +1219,13 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
         }
         params: dict[str, Any] = {"q": "test"}
         try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.get(
-                    "https://api.search.brave.com/res/v1/answer",
-                    params=params,
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=10),
-                ) as response,
-            ):
+            session = async_get_clientsession(self.hass)
+            async with session.get(
+                "https://api.search.brave.com/res/v1/answer",
+                params=params,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as response:
                 if response.status == _HTTP_OK:
                     return None
                 if response.status in (401, 403):
@@ -959,6 +1298,12 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                     ),
                     CONF_GUARD_RAIL_ENABLED_FOR_AGENT: user_input.get(
                         CONF_GUARD_RAIL_ENABLED_FOR_AGENT, DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT
+                    ),
+                    CONF_AGENT_MIN_COMPLEXITY: int(
+                        user_input.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY)
+                    ),
+                    CONF_AGENT_MAX_COMPLEXITY: int(
+                        user_input.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY)
                     ),
                 }
                 agents = list(self.config_entry.data.get(CONF_AGENTS, []))
@@ -1036,6 +1381,24 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_GUARD_RAIL_ENABLED_FOR_AGENT,
                         default=DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
                     ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_AGENT_MIN_COMPLEXITY, default=DEFAULT_AGENT_MIN_COMPLEXITY
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1,
+                            max=100,
+                            mode=selector.NumberSelectorMode.SLIDER,
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_AGENT_MAX_COMPLEXITY, default=DEFAULT_AGENT_MAX_COMPLEXITY
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1,
+                            max=100,
+                            mode=selector.NumberSelectorMode.SLIDER,
+                        )
+                    ),
                     vol.Optional("test_connection", default=False): selector.BooleanSelector(),
                 }
             ),
@@ -1137,6 +1500,18 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                     CONF_GUARD_RAIL_ENABLED_FOR_AGENT: user_input.get(
                         CONF_GUARD_RAIL_ENABLED_FOR_AGENT, DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT
                     ),
+                    CONF_AGENT_MIN_COMPLEXITY: int(
+                        user_input.get(
+                            CONF_AGENT_MIN_COMPLEXITY,
+                            agent.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY),
+                        )
+                    ),
+                    CONF_AGENT_MAX_COMPLEXITY: int(
+                        user_input.get(
+                            CONF_AGENT_MAX_COMPLEXITY,
+                            agent.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY),
+                        )
+                    ),
                 }
                 agents = list(self.config_entry.data.get(CONF_AGENTS, []))
                 agents = [updated if a.get("id") == agent_id else a for a in agents]
@@ -1231,6 +1606,22 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                             DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
                         ),
                     ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_AGENT_MIN_COMPLEXITY,
+                        default=agent.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_AGENT_MAX_COMPLEXITY,
+                        default=agent.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
                     vol.Optional("test_connection", default=False): selector.BooleanSelector(),
                     vol.Optional("delete_agent", default=False): selector.BooleanSelector(),
                 }
@@ -1249,7 +1640,13 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage existing agents — select an agent to act on."""
-        agents = list(self.config_entry.data.get(CONF_AGENTS, []))
+        all_agents = list(self.config_entry.data.get(CONF_AGENTS, []))
+        # Routing agents have a dedicated UI — exclude them from this list.
+        agents = [
+            a
+            for a in all_agents
+            if not a.get(CONF_IS_ROUTER, False) and a.get(CONF_PRIORITY) != PRIORITY_ROUTER
+        ]
 
         if not agents:
             return self.async_show_form(
@@ -1311,8 +1708,8 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
 
         if agent_type == AGENT_TYPE_OLLAMA:
             return await self.async_step_edit_agent_ollama()
-        if agent_type == AGENT_TYPE_EXISTING:
-            return await self.async_step_edit_agent_existing()
+        if agent_type == AGENT_TYPE_INTEGRATED:
+            return await self.async_step_edit_agent_integrated()
         if agent_type == AGENT_TYPE_WEB_SEARCH:
             return await self.async_step_edit_agent_web_search()
         return await self.async_step_edit_agent_local()
@@ -1354,6 +1751,18 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                     ),
                     CONF_GUARD_RAIL_ENABLED_FOR_AGENT: user_input.get(
                         CONF_GUARD_RAIL_ENABLED_FOR_AGENT, DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT
+                    ),
+                    CONF_AGENT_MIN_COMPLEXITY: int(
+                        user_input.get(
+                            CONF_AGENT_MIN_COMPLEXITY,
+                            agent.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY),
+                        )
+                    ),
+                    CONF_AGENT_MAX_COMPLEXITY: int(
+                        user_input.get(
+                            CONF_AGENT_MAX_COMPLEXITY,
+                            agent.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY),
+                        )
                     ),
                 }
                 agents = list(self.config_entry.data.get(CONF_AGENTS, []))
@@ -1418,6 +1827,22 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                             DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
                         ),
                     ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_AGENT_MIN_COMPLEXITY,
+                        default=agent.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_AGENT_MAX_COMPLEXITY,
+                        default=agent.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
                     vol.Optional("delete_agent", default=False): selector.BooleanSelector(),
                 }
             ),
@@ -1429,7 +1854,7 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
 
     # ── Edit existing-integration agent ───────────────────────────────────────
 
-    async def async_step_edit_agent_existing(
+    async def async_step_edit_agent_integrated(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Edit settings for an existing-integration agent."""
@@ -1455,6 +1880,18 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_GUARD_RAIL_ENABLED_FOR_AGENT: user_input.get(
                     CONF_GUARD_RAIL_ENABLED_FOR_AGENT, DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT
                 ),
+                CONF_AGENT_MIN_COMPLEXITY: int(
+                    user_input.get(
+                        CONF_AGENT_MIN_COMPLEXITY,
+                        agent.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY),
+                    )
+                ),
+                CONF_AGENT_MAX_COMPLEXITY: int(
+                    user_input.get(
+                        CONF_AGENT_MAX_COMPLEXITY,
+                        agent.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY),
+                    )
+                ),
             }
             agents = list(self.config_entry.data.get(CONF_AGENTS, []))
             agents = [updated if a.get("id") == agent_id else a for a in agents]
@@ -1465,7 +1902,7 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
             return await self.async_step_init()
 
         return self.async_show_form(
-            step_id="edit_agent_existing",
+            step_id="edit_agent_integrated",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_AGENT_NAME, default=agent.get(CONF_AGENT_NAME, "")): str,
@@ -1512,6 +1949,22 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                             DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
                         ),
                     ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_AGENT_MIN_COMPLEXITY,
+                        default=agent.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_AGENT_MAX_COMPLEXITY,
+                        default=agent.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
                     vol.Optional("delete_agent", default=False): selector.BooleanSelector(),
                 }
             ),
@@ -1547,6 +2000,18 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_AGENT_ASSIST_MODE: user_input.get(CONF_AGENT_ASSIST_MODE, True),
                 CONF_GUARD_RAIL_ENABLED_FOR_AGENT: user_input.get(
                     CONF_GUARD_RAIL_ENABLED_FOR_AGENT, DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT
+                ),
+                CONF_AGENT_MIN_COMPLEXITY: int(
+                    user_input.get(
+                        CONF_AGENT_MIN_COMPLEXITY,
+                        agent.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY),
+                    )
+                ),
+                CONF_AGENT_MAX_COMPLEXITY: int(
+                    user_input.get(
+                        CONF_AGENT_MAX_COMPLEXITY,
+                        agent.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY),
+                    )
                 ),
             }
             agents = list(self.config_entry.data.get(CONF_AGENTS, []))
@@ -1605,6 +2070,22 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                             DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
                         ),
                     ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_AGENT_MIN_COMPLEXITY,
+                        default=agent.get(CONF_AGENT_MIN_COMPLEXITY, DEFAULT_AGENT_MIN_COMPLEXITY),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_AGENT_MAX_COMPLEXITY,
+                        default=agent.get(CONF_AGENT_MAX_COMPLEXITY, DEFAULT_AGENT_MAX_COMPLEXITY),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=100, mode=selector.NumberSelectorMode.SLIDER
+                        )
+                    ),
                     vol.Optional("delete_agent", default=False): selector.BooleanSelector(),
                 }
             ),
@@ -1664,6 +2145,12 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                 user_input.get(CONF_RESPONSE_CACHE_TTL, DEFAULT_RESPONSE_CACHE_TTL)
             )
             purge_now: bool = user_input.get("purge_cache_now", False)
+            cache_semantic: bool = user_input.get(
+                CONF_RESPONSE_CACHE_SEMANTIC, DEFAULT_RESPONSE_CACHE_SEMANTIC
+            )
+            cache_semantic_ttl: int = int(
+                user_input.get(CONF_SEMANTIC_CACHE_TTL, DEFAULT_SEMANTIC_CACHE_TTL)
+            )
             max_retries: int = int(user_input.get(CONF_MAX_RETRIES, DEFAULT_MAX_RETRIES))
             retry_base_delay: float = float(
                 user_input.get(CONF_RETRY_BASE_DELAY, DEFAULT_RETRY_BASE_DELAY)
@@ -1674,28 +2161,53 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
             force_response_language: bool = user_input.get(
                 CONF_FORCE_RESPONSE_LANGUAGE, DEFAULT_FORCE_RESPONSE_LANGUAGE
             )
+            split_compound_commands: bool = user_input.get(
+                CONF_SPLIT_COMPOUND_COMMANDS, DEFAULT_SPLIT_COMPOUND_COMMANDS
+            )
+            benchmark_warm_up_delay: int = int(
+                user_input.get(CONF_BENCHMARK_WARM_UP_DELAY, DEFAULT_BENCHMARK_WARM_UP_DELAY)
+            )
+            benchmark_inter_probe_delay: int = int(
+                user_input.get(
+                    CONF_BENCHMARK_INTER_PROBE_DELAY, DEFAULT_BENCHMARK_INTER_PROBE_DELAY
+                )
+            )
+            benchmark_debug_logging: bool = user_input.get(
+                CONF_BENCHMARK_DEBUG_LOGGING, DEFAULT_BENCHMARK_DEBUG_LOGGING
+            )
 
             current_data = {
                 **self.config_entry.data,
                 CONF_RESPONSE_CACHE_ENABLED: cache_enabled,
                 CONF_RESPONSE_CACHE_TTL: cache_ttl,
+                CONF_RESPONSE_CACHE_SEMANTIC: cache_semantic,
+                CONF_SEMANTIC_CACHE_TTL: cache_semantic_ttl,
                 CONF_MAX_RETRIES: max_retries,
                 CONF_RETRY_BASE_DELAY: retry_base_delay,
                 CONF_ENABLE_HOME_CONTROL: enable_home_control,
                 CONF_FORCE_RESPONSE_LANGUAGE: force_response_language,
+                CONF_SPLIT_COMPOUND_COMMANDS: split_compound_commands,
+                CONF_BENCHMARK_WARM_UP_DELAY: benchmark_warm_up_delay,
+                CONF_BENCHMARK_INTER_PROBE_DELAY: benchmark_inter_probe_delay,
+                CONF_BENCHMARK_DEBUG_LOGGING: benchmark_debug_logging,
             }
             self.hass.config_entries.async_update_entry(
                 self.config_entry,
                 data=current_data,
             )
 
-            entry_data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
-            response_cache = entry_data.get(DATA_RESPONSE_CACHE)
+            runtime = get_runtime_data(self.config_entry)
+            response_cache = runtime.response_cache if runtime else None
             if response_cache is not None:
                 if purge_now:
                     purged = response_cache.invalidate()
                     _LOGGER.info("Response cache purged: %d entries removed", purged)
-                response_cache.configure(enabled=cache_enabled, ttl_seconds=cache_ttl)
+                response_cache.configure(
+                    enabled=cache_enabled,
+                    ttl_seconds=cache_ttl,
+                    semantic=cache_semantic,
+                    semantic_ttl_seconds=cache_semantic_ttl,
+                )
 
             return await self.async_step_init()
 
@@ -1704,11 +2216,27 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
             CONF_RESPONSE_CACHE_ENABLED, DEFAULT_RESPONSE_CACHE_ENABLED
         )
         current_ttl = entry_data.get(CONF_RESPONSE_CACHE_TTL, DEFAULT_RESPONSE_CACHE_TTL)
+        current_semantic = entry_data.get(
+            CONF_RESPONSE_CACHE_SEMANTIC, DEFAULT_RESPONSE_CACHE_SEMANTIC
+        )
+        current_semantic_ttl = entry_data.get(CONF_SEMANTIC_CACHE_TTL, DEFAULT_SEMANTIC_CACHE_TTL)
         current_max_retries = entry_data.get(CONF_MAX_RETRIES, DEFAULT_MAX_RETRIES)
         current_retry_delay = entry_data.get(CONF_RETRY_BASE_DELAY, DEFAULT_RETRY_BASE_DELAY)
         current_home_control = entry_data.get(CONF_ENABLE_HOME_CONTROL, DEFAULT_ENABLE_HOME_CONTROL)
         current_force_lang = entry_data.get(
             CONF_FORCE_RESPONSE_LANGUAGE, DEFAULT_FORCE_RESPONSE_LANGUAGE
+        )
+        current_split_compound = entry_data.get(
+            CONF_SPLIT_COMPOUND_COMMANDS, DEFAULT_SPLIT_COMPOUND_COMMANDS
+        )
+        current_warm_up_delay = entry_data.get(
+            CONF_BENCHMARK_WARM_UP_DELAY, DEFAULT_BENCHMARK_WARM_UP_DELAY
+        )
+        current_inter_probe_delay = entry_data.get(
+            CONF_BENCHMARK_INTER_PROBE_DELAY, DEFAULT_BENCHMARK_INTER_PROBE_DELAY
+        )
+        current_debug_logging = entry_data.get(
+            CONF_BENCHMARK_DEBUG_LOGGING, DEFAULT_BENCHMARK_DEBUG_LOGGING
         )
 
         return self.async_show_form(
@@ -1720,6 +2248,9 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                     ): selector.BooleanSelector(),
                     vol.Required(
                         CONF_FORCE_RESPONSE_LANGUAGE, default=current_force_lang
+                    ): selector.BooleanSelector(),
+                    vol.Required(
+                        CONF_SPLIT_COMPOUND_COMMANDS, default=current_split_compound
                     ): selector.BooleanSelector(),
                     vol.Required(
                         CONF_RESPONSE_CACHE_ENABLED, default=current_enabled
@@ -1736,6 +2267,20 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                         )
                     ),
                     vol.Optional("purge_cache_now", default=False): selector.BooleanSelector(),
+                    vol.Required(
+                        CONF_RESPONSE_CACHE_SEMANTIC, default=current_semantic
+                    ): selector.BooleanSelector(),
+                    vol.Required(
+                        CONF_SEMANTIC_CACHE_TTL, default=current_semantic_ttl
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=10,
+                            max=300,
+                            step=10,
+                            unit_of_measurement="seconds",
+                            mode=selector.NumberSelectorMode.SLIDER,
+                        )
+                    ),
                     vol.Required(
                         CONF_MAX_RETRIES, default=current_max_retries
                     ): selector.NumberSelector(
@@ -1757,6 +2302,31 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                             mode=selector.NumberSelectorMode.SLIDER,
                         )
                     ),
+                    vol.Optional(
+                        CONF_BENCHMARK_WARM_UP_DELAY, default=current_warm_up_delay
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=10,
+                            max=300,
+                            step=5,
+                            unit_of_measurement="s",
+                            mode=selector.NumberSelectorMode.SLIDER,
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_BENCHMARK_INTER_PROBE_DELAY, default=current_inter_probe_delay
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=0,
+                            max=60,
+                            step=1,
+                            unit_of_measurement="s",
+                            mode=selector.NumberSelectorMode.SLIDER,
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_BENCHMARK_DEBUG_LOGGING, default=current_debug_logging
+                    ): selector.BooleanSelector(),
                 }
             ),
         )
@@ -1988,6 +2558,111 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
             errors=errors,
             description_placeholders={
                 "info": self._s("placeholders", "guard_rail_rules_info"),
+            },
+        )
+
+    # ── High-stakes routing ───────────────────────────────────────────────────
+
+    async def async_step_configure_high_stakes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure high-stakes action confirmation (Feature 4).
+
+        Presents a form with four settings:
+        - Enable/disable the feature globally
+        - The list of HA domains whose actions require confirmation
+        - Whether a passphrase (rather than plain yes/no) is required
+        - The passphrase itself (only stored/used when the toggle is on)
+
+        Args:
+            user_input: Submitted form data, or None on first render.
+
+        Returns:
+            Form flow result.
+        """
+        if user_input is not None:
+            new_data = {
+                **self.config_entry.data,
+                CONF_HIGH_STAKES_ENABLED: user_input.get(
+                    CONF_HIGH_STAKES_ENABLED, DEFAULT_HIGH_STAKES_ENABLED
+                ),
+                CONF_HIGH_STAKES_DOMAINS: user_input.get(
+                    CONF_HIGH_STAKES_DOMAINS, DEFAULT_HIGH_STAKES_DOMAINS
+                ),
+                CONF_HIGH_STAKES_SECRET_ENABLED: user_input.get(
+                    CONF_HIGH_STAKES_SECRET_ENABLED, DEFAULT_HIGH_STAKES_SECRET_ENABLED
+                ),
+                CONF_HIGH_STAKES_SECRET: user_input.get(
+                    CONF_HIGH_STAKES_SECRET, DEFAULT_HIGH_STAKES_SECRET
+                ),
+            }
+            self.hass.config_entries.async_update_entry(
+                self.config_entry,
+                data=new_data,
+            )
+            return await self.async_step_init()
+
+        config = self.config_entry.data
+        current_enabled = config.get(CONF_HIGH_STAKES_ENABLED, DEFAULT_HIGH_STAKES_ENABLED)
+        current_domains = config.get(CONF_HIGH_STAKES_DOMAINS, DEFAULT_HIGH_STAKES_DOMAINS)
+        current_secret_enabled = config.get(
+            CONF_HIGH_STAKES_SECRET_ENABLED, DEFAULT_HIGH_STAKES_SECRET_ENABLED
+        )
+        # Never pre-populate the passphrase field — force the user to re-enter
+        # it each time so it is not silently retained in the UI.
+
+        domain_options = [
+            "alarm_control_panel",
+            "binary_sensor",
+            "button",
+            "climate",
+            "cover",
+            "fan",
+            "garage_door",
+            "input_boolean",
+            "light",
+            "lock",
+            "media_player",
+            "scene",
+            "script",
+            "switch",
+            "vacuum",
+            "water_heater",
+        ]
+
+        return self.async_show_form(
+            step_id="configure_high_stakes",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_HIGH_STAKES_ENABLED, default=current_enabled
+                    ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_HIGH_STAKES_DOMAINS,
+                        default=list(current_domains),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=domain_options,
+                            multiple=True,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_HIGH_STAKES_SECRET_ENABLED,
+                        default=current_secret_enabled,
+                    ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_HIGH_STAKES_SECRET,
+                        default=DEFAULT_HIGH_STAKES_SECRET,
+                    ): selector.TextSelector(
+                        selector.TextSelectorConfig(
+                            type=selector.TextSelectorType.PASSWORD,
+                        )
+                    ),
+                }
+            ),
+            description_placeholders={
+                "info": self._s("placeholders", "high_stakes_info"),
             },
         )
 

@@ -1,0 +1,171 @@
+# Integration Quality Scale self-assessment for NeuralBridge.
+# Custom integrations are not officially graded. This file tracks progress towards
+# Platinum. Work items: docs/planning/platinum-programme.md (item IDs in comments).
+# Rule: never mark a rule `done` without naming the test or doc that proves it.
+# Baseline 2026-12-17 (docs/planning/2026-12-quality-review.md); updated after Waves 0-1.
+rules:
+  # Bronze
+  action-setup:
+    status: done
+    comment: Registered once in async_setup (services.py); tests/unit/test_services.py.
+  appropriate-polling:
+    status: exempt
+    comment: No polling. Entities set should_poll False and update through the dispatcher.
+  brands:
+    status: done
+    comment: |
+      Images ship in custom_components/neuralbridge/brand/ (read by HA 2026.3+, checked by
+      HACS); tests/unit/test_hacs_manifest.py checks sizes. The home-assistant/brands
+      repository no longer takes custom integrations.
+  common-modules:
+    status: done
+    comment: entity.py base class shared by the sensors and the conversation entity.
+  config-flow: done
+  config-flow-test-coverage:
+    status: done
+    comment: CI checks config_flow.py at 100 % on its own (ci.yml, job test).
+  dependency-transparency:
+    status: todo
+    comment: |
+      better-profanity is pinned (==0.7.0, open source on PyPI) and aiohttp is no longer
+      listed. Open: the optional detoxify stage is not declared (decision D5).
+  docs-actions:
+    status: done
+    comment: README section "Actions".
+  docs-conditions:
+    status: exempt
+    comment: The integration provides no conditions.
+  docs-high-level-description: done
+  docs-installation-instructions:
+    status: done
+    comment: README "Installation" (HACS custom repository and manual).
+  docs-removal-instructions:
+    status: done
+    comment: README section "Removing NeuralBridge".
+  docs-triggers:
+    status: exempt
+    comment: The integration provides no triggers.
+  entity-event-setup:
+    status: done
+    comment: Dispatcher listeners connect in async_added_to_hass through async_on_remove (entity.py).
+  entity-unique-id: done
+  has-entity-name:
+    status: done
+    comment: _attr_has_entity_name in entity.py; tests/unit/test_entity.py.
+  runtime-data:
+    status: done
+    comment: NeuralBridgeData on entry.runtime_data (runtime_data.py); tests/unit/test_runtime_data.py.
+  test-before-configure:
+    status: done
+    comment: The config flow tests the Ollama connection and Brave API keys before saving.
+  test-before-setup:
+    status: done
+    comment: |
+      Store read failures raise ConfigEntryNotReady (tests/unit/test_setup_retry.py). Agents
+      are not checked at setup on purpose: failover handles an agent that is down.
+  unique-config-entry:
+    status: done
+    comment: single_config_entry in manifest.json, plus async_set_unique_id(DOMAIN) in the flow.
+
+  # Silver
+  action-exceptions:
+    status: done
+    comment: ServiceValidationError / HomeAssistantError with translation keys; tests/unit/test_services.py.
+  config-entry-unloading:
+    status: done
+    comment: Benchmark work uses entry.async_create_background_task; tests/unit/test_entry_unload.py.
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: exempt
+    comment: |
+      The per-agent sensors count requests, which stay correct while an agent's circuit is
+      open; the open state is shown in the circuit_breaker attribute.
+  integration-owner:
+    status: done
+    comment: codeowners is @fregster in manifest.json.
+  log-when-unavailable:
+    status: done
+    comment: The circuit breaker warns once per outage and logs info once on recovery; tests/unit/test_circuit_breaker_logging.py.
+  parallel-updates:
+    status: done
+    comment: PARALLEL_UPDATES = 0 in sensor.py and conversation.py; tests/unit/test_sensor_metadata.py.
+  reauthentication-flow:
+    status: todo
+    comment: Brave API keys have no reauth path (P3.2).
+  test-coverage:
+    status: done
+    comment: 100 % coverage gate in CI, plus a real-HA integration tier (tests/integration/).
+
+  # Gold
+  devices:
+    status: done
+    comment: One DeviceEntryType.SERVICE device per entry; tests/unit/test_entity.py.
+  diagnostics:
+    status: done
+    comment: diagnostics.py; redaction is proven by tests/unit/test_diagnostics.py.
+  discovery:
+    status: exempt
+    comment: A software router with nothing to discover.
+  discovery-update-info:
+    status: exempt
+    comment: No discovery.
+  docs-data-update:
+    status: done
+    comment: README section "How data updates".
+  docs-examples:
+    status: done
+    comment: README "Example Setups" and config/examples/.
+  docs-known-limitations:
+    status: done
+    comment: README section "Known limitations".
+  docs-supported-devices:
+    status: done
+    comment: README section "Supported agents and providers" (NeuralBridge has no physical devices).
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: todo
+    comment: Check that agents added in options get sensors without a restart (P5.7).
+  entity-category:
+    status: done
+    comment: All sensors are DIAGNOSTIC; tests/unit/test_sensor_metadata.py.
+  entity-device-class:
+    status: exempt
+    comment: Every sensor's state is a count (requests or preferences); no device class applies.
+  entity-disabled-by-default:
+    status: done
+    comment: Per-agent sensors are disabled by default; tests/unit/test_sensor_metadata.py.
+  entity-translations:
+    status: todo
+    comment: Entity names are translated; the options-flow labels still come from languages/ (decision D6).
+  exception-translations:
+    status: todo
+    comment: Done for actions and setup; the remaining raised errors follow with P5.4.
+  icon-translations:
+    status: done
+    comment: icons.json covers the entity translation keys and the actions.
+  reconfiguration-flow:
+    status: todo
+    comment: P5.5.
+  repair-issues:
+    status: todo
+    comment: P5.6.
+  stale-devices:
+    status: todo
+    comment: P5.7.
+
+  # Platinum
+  async-dependency:
+    status: done
+    comment: |
+      HTTP is in-integration aiohttp code on HA's shared session. The one third-party
+      library, better-profanity, is synchronous and CPU-bound; its load and every scan run
+      in the executor (as does the optional detoxify stage).
+  inject-websession:
+    status: done
+    comment: All HTTP uses async_get_clientsession(hass); tests/unit/test_websession.py forbids creating a ClientSession.
+  strict-typing:
+    status: done
+    comment: mypy --strict over custom_components and tools in CI.

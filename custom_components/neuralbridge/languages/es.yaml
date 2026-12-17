@@ -16,8 +16,8 @@ search_providers:
   brave_combined: "Brave Combinado (Answers + búsqueda de reserva)"
 
 agent_types:
-  home_assistant: "Home Assistant (Integrado)"
-  existing_integration: "Integración existente (Gemini, ChatGPT, etc.)"
+  home_assistant: "Procesador de intenciones HA (control de dispositivos)"
+  integrated: "Agente de conversación HA (Gemini, Ollama, ChatGPT…)"
   ollama: "Ollama (Externo)"
   web_search: "Búsqueda web (datos en tiempo real)"
 
@@ -59,6 +59,10 @@ placeholders:
     Introduzca patrones regex personalizados (uno por línea) para bloquear el contenido
     coincidente. Los patrones se combinan con los predeterminados. Déjelo en blanco para
     usar solo los predeterminados.
+  high_stakes_info: >-
+    Cuando está habilitado, las acciones que apuntan a los dominios de HA seleccionados se
+    interceptan y se pide al usuario que confirme antes de ejecutar la acción. Opcionalmente
+    requiere una frase de contraseña para mayor seguridad.
 
 # ── Guard rail rule category labels ───────────────────────────────────────────
 guard_rail_categories:
@@ -86,6 +90,19 @@ router_fallbacks:
   skip_routing: "Skip routing (try all agents in priority order)"
   block: "Block the request"
 
+# ── Router failover plan selector labels ───────────────────────────────────────
+router_failover_modes:
+  primary_only: "Solo primario"
+  backup: "Primario + respaldo automático"
+  priority_order: "Orden de prioridad (todos los enrutadores)"
+
+# ── Routing strategy selector labels ──────────────────────────────────────────
+routing_strategies:
+  default: "Predeterminado (usar clasificación de benchmark)"
+  fastest: "Más rápido"
+  most_capable: "Más capaz"
+  local_only: "Solo local"
+
 # ── Runtime response messages returned to the user ────────────────────────────
 responses:
   fallback: "Tengo problemas para conectarme a mis agentes de IA en este momento. Intenta reformular tu solicitud o verifica la configuración de los agentes."
@@ -96,6 +113,14 @@ responses:
   guard_rail_notify_ask: >-
     Esta respuesta puede contener información dañina o sensible.
     ¿Le gustaría continuar?
+  announce_confirmation: "Anuncio enviado a {count} altavoz(es)."
+  announce_no_tts: "No hay integración de texto a voz (TTS) configurada. Por favor, añade una integración TTS."
+  high_stakes_confirmation: "¿Estás seguro? Esta acción puede ser irreversible. Confirma con 'sí' o 'no'."
+  high_stakes_passphrase_prompt: "Esta acción requiere confirmación. Por favor di tu contraseña para continuar."
+  high_stakes_cancelled: "Acción cancelada."
+  reroute_web_search: "Voy a buscar eso en la web. "
+  reroute_agent: "Voy a intentarlo de otra manera. "
+  compound_truncated: "Solo he gestionado los primeros {count} comandos. Pide el resto por separado."
 
 # ── Language settings step ────────────────────────────────────────────────────
 language_settings:

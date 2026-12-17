@@ -1,24 +1,24 @@
 # NeuralBridge — developer convenience targets
 #
 # Run `make check` before every commit to mirror exactly what the
-# pre-commit hooks and CI validate.  The order matches the checklist
-# in CLAUDE.md / .github/.copilot-instructions.md.
+# pre-commit hooks and CI validate.  Every target runs through `uv run`,
+# so it uses the locked Python 3.14 environment in .venv (create it with
+# `uv sync`).
 #
-#   make check    — full pre-commit checklist (lint → format → type → test)
-#   make lint     — ruff only (fast, run frequently while developing)
-#   make format   — black + ruff --fix (auto-format in place)
-#   make type     — mypy strict
-#   make test     — pytest with 100% coverage gate
-#   make clean    — remove build/coverage artefacts
+#   make check        — full pre-commit checklist (lint → format-check → type → test)
+#   make lint         — ruff check only (fast, run frequently while developing)
+#   make format       — ruff format + ruff check --fix (auto-format in place)
+#   make format-check — ruff format --check (no changes)
+#   make type         — mypy strict
+#   make test         — pytest with 100% coverage gate
+#   make precommit    — every pre-commit hook over every file (what CI lints)
+#   make clean        — remove build/coverage artefacts
 
 .DEFAULT_GOAL := check
 
 # ── Tools ─────────────────────────────────────────────────────────────────────
-PYTHON     ?= python3
-BLACK      ?= black
-RUFF       ?= ruff
-MYPY       ?= mypy
-PYTEST     ?= pytest
+UV         ?= uv
+RUN        := $(UV) run
 
 SRC        := custom_components tests
 
@@ -29,24 +29,28 @@ check: lint format-check type test  ## Run the full pre-commit checklist
 
 .PHONY: lint
 lint:  ## Ruff static analysis (no auto-fix)
-	$(RUFF) check $(SRC)
+	$(RUN) ruff check $(SRC)
 
 .PHONY: format
-format:  ## Auto-format: black + ruff --fix
-	$(BLACK) .
-	$(RUFF) check --fix $(SRC)
+format:  ## Auto-format: ruff format + ruff check --fix
+	$(RUN) ruff format .
+	$(RUN) ruff check --fix $(SRC)
 
 .PHONY: format-check
 format-check:  ## Check formatting without modifying files
-	$(BLACK) --check .
+	$(RUN) ruff format --check .
 
 .PHONY: type
 type:  ## Mypy strict type checking
-	$(MYPY) custom_components
+	$(RUN) mypy custom_components
 
 .PHONY: test
 test:  ## Run pytest with 100% coverage gate
-	$(PYTEST)
+	$(RUN) pytest
+
+.PHONY: precommit
+precommit:  ## Run every pre-commit hook over every file
+	$(RUN) pre-commit run --all-files
 
 .PHONY: clean
 clean:  ## Remove coverage and cache artefacts

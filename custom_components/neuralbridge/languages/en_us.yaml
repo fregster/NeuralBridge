@@ -13,8 +13,8 @@ language:
 
 # ── Agent type selector labels ─────────────────────────────────────────────────
 agent_types:
-  home_assistant: "Home Assistant (Built-in)"
-  existing_integration: "Existing Integration (Gemini, ChatGPT, etc.)"
+  home_assistant: "HA Intent Processor (Device Control)"
+  integrated: "HA Conversation Agent (Gemini, Ollama, ChatGPT…)"
   ollama: "Ollama (External)"
   web_search: "Web Search (Real-time data)"
 
@@ -61,6 +61,10 @@ placeholders:
   guard_rail_rules_info: >-
     Enter custom regex patterns (one per line) to block matching content.
     Patterns are merged with the built-in defaults. Leave blank to use defaults only.
+  high_stakes_info: >-
+    When enabled, actions targeting the selected HA domains are intercepted and
+    the user is asked to confirm before the action is executed. Optionally require
+    a passphrase for stronger security. Leave the passphrase blank to use yes/no confirmation.
 
 # ── Guard rail rule category labels ───────────────────────────────────────────
 guard_rail_categories:
@@ -88,6 +92,19 @@ router_fallbacks:
   skip_routing: "Skip routing (try all agents in priority order)"
   block: "Block the request"
 
+# ── Router failover plan selector labels ───────────────────────────────────────
+router_failover_modes:
+  primary_only: "Primary only"
+  backup: "Primary + automatic backup"
+  priority_order: "Priority order (all routers)"
+
+# ── Routing strategy selector labels ──────────────────────────────────────────
+routing_strategies:
+  default: "Default (use benchmark ranking)"
+  fastest: "Fastest"
+  most_capable: "Most capable"
+  local_only: "Local only"
+
 # ── Runtime response messages returned to the user ────────────────────────────
 responses:
   fallback: "I'm having trouble connecting to my AI agents right now. Try rephrasing your request or check your agent settings."
@@ -98,6 +115,14 @@ responses:
   guard_rail_notify_ask: >-
     This response may contain harmful or sensitive information.
     Would you like to continue?
+  announce_confirmation: "Announcement broadcast to {count} speaker(s)."
+  announce_no_tts: "No text-to-speech (TTS) integration is configured. Please add a TTS integration to use broadcast announcements."
+  high_stakes_confirmation: "Are you sure? This action may be irreversible. Please confirm with 'yes' or 'no'."
+  high_stakes_passphrase_prompt: "This action requires confirmation. Please say your passphrase to proceed."
+  high_stakes_cancelled: "Action cancelled."
+  reroute_web_search: "Let me check the web for that. "
+  reroute_agent: "Let me try a different approach. "
+  compound_truncated: "I only handled the first {count} commands. Please ask for the rest separately."
 
 # ── Language settings step ────────────────────────────────────────────────────
 language_settings:

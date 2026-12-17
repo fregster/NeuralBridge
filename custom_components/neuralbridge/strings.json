@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Set up NeuralBridge",
-        "description": "NeuralBridge provides priority-based AI agent routing for Home Assistant's Assist pipeline.\n\nAfter setup, you can add AI agents with different priorities through the integration options.\n\n**Priority System:**\n- Routing Agents: Classify and route requests (added via \"Add Routing Agent\")\n- Priority 1\u2013100: Processing agents (lower numbers are tried first)\n\nClick Submit to continue."
+        "description": "NeuralBridge provides priority-based AI agent routing for Home Assistant's Assist pipeline.\n\nAfter setup, you can add AI agents with different priorities through the integration options.\n\n**Priority System:**\n- Routing Agents: Classify and route requests (added via \"Add Routing Agent\")\n- Priority 1–100: Processing agents (lower numbers are tried first)\n\nClick Submit to continue."
       }
     },
     "error": {
@@ -23,14 +23,16 @@
           "configure_routing_agent": "Configure Routing Agent",
           "manage_agents": "Manage Existing Agents",
           "configure_guard_rails": "Configure Guard Rails",
+          "configure_high_stakes": "Configure High-Stakes Actions",
           "advanced_settings": "Advanced Settings",
           "language_settings": "Language Settings",
+          "run_benchmarks_now": "Run Benchmarks Now",
           "done": "Close"
         }
       },
       "default_prompt": {
         "title": "Configure Default Prompt",
-        "description": "This prompt is sent to all Ollama agents that do not have their own per-agent system prompt configured.",
+        "description": "This prompt is sent to all **direct Ollama** (`AGENT_TYPE_OLLAMA`) agents that do not have their own per-agent system prompt configured. It does **not** apply to HA Conversation Agents (Gemini, HA Ollama integration, ChatGPT, etc.) — those agents use the system prompt configured within their own HA integration settings.",
         "data": {
           "default_prompt": "Default System Prompt"
         },
@@ -40,7 +42,7 @@
       },
       "add_agent": {
         "title": "Add Agent — Select Type",
-        "description": "Choose the type of AI agent to add:",
+        "description": "Choose the type of AI agent to add:\n\n- **HA Intent Processor** — routes to `conversation.home_assistant` for device control (turn lights on/off, set thermostats, etc.)\n- **HA Conversation Agent** — routes to any HA-registered LLM (HA Ollama integration, Gemini, ChatGPT…) for Q&A and general knowledge\n- **Ollama (Direct Connection)** — direct HTTP to an Ollama server, bypassing HA — advanced use only\n- **Web Search** — real-time internet search",
         "data": {
           "agent_type": "Agent Type"
         }
@@ -56,7 +58,9 @@
           "timeout": "Timeout",
           "system_prompt": "System Prompt",
           "agent_cache_enabled": "Enable Response Cache",
-          "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent"
+          "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent",
+          "agent_min_complexity": "Minimum Complexity",
+          "agent_max_complexity": "Maximum Complexity"
         },
         "data_description": {
           "agent_name": "A friendly name for this agent (e.g. 'Qwen Router', 'Llama3 Main')",
@@ -66,19 +70,23 @@
           "timeout": "Maximum time to wait for a response from this agent",
           "system_prompt": "Optional system-level instructions prepended to every conversation (Ollama only). Leave blank for none.",
           "agent_cache_enabled": "Cache responses from this agent. Disable to always get a fresh response (useful for real-time data queries).",
-          "guard_rail_enabled_for_agent": "Run guard rail checks on responses from this agent"
+          "guard_rail_enabled_for_agent": "Run guard rail checks on responses from this agent",
+          "agent_min_complexity": "Minimum complexity score (1–100) for this agent. Requests scored below this threshold will not be routed here.",
+          "agent_max_complexity": "Maximum complexity score (1–100) for this agent. Requests scored above this threshold will not be routed here."
         }
       },
-      "configure_existing": {
-        "title": "Configure Existing Integration",
-        "description": "Connect to an existing Home Assistant conversation agent (Gemini, ChatGPT, etc.).\n\n{priority_info}",
+      "configure_integrated": {
+        "title": "Configure HA Conversation Agent",
+        "description": "Routes to any Home Assistant-registered conversation agent — the HA Ollama integration, Gemini, OpenAI Conversation, Claude, or any other LLM you have configured under Settings → Devices & Services.\n\nThis type is for **Q&A and general knowledge**. Unlike the HA Intent Processor, there is no device-control filter — any non-empty response is accepted. Cloud agents can be placed here without granting them device-control authority.\n\n{priority_info}",
         "data": {
           "agent_name": "Agent Name",
           "priority": "Priority (0–100)",
           "entity_id": "Conversation Agent",
           "timeout": "Timeout",
           "agent_cache_enabled": "Enable Response Cache",
-          "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent"
+          "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent",
+          "agent_min_complexity": "Minimum Complexity",
+          "agent_max_complexity": "Maximum Complexity"
         },
         "data_description": {
           "agent_name": "A friendly name for this agent",
@@ -86,27 +94,33 @@
           "entity_id": "Select an existing conversation agent from your Home Assistant",
           "timeout": "Maximum time to wait for a response from this agent",
           "agent_cache_enabled": "Cache responses from this agent. Disable to always get a fresh response.",
-          "guard_rail_enabled_for_agent": "Run guard rail checks on responses from this agent"
+          "guard_rail_enabled_for_agent": "Run guard rail checks on responses from this agent",
+          "agent_min_complexity": "Minimum complexity score (1–100) for this agent. Requests scored below this threshold will not be routed here.",
+          "agent_max_complexity": "Maximum complexity score (1–100) for this agent. Requests scored above this threshold will not be routed here."
         }
       },
       "configure_local": {
-        "title": "Configure Home Assistant Agent",
-        "description": "Use Home Assistant's built-in conversation agent for local intent matching.\n\n{priority_info}",
+        "title": "Configure HA Intent Processor Agent",
+        "description": "Routes to Home Assistant's built-in intent processor (`conversation.home_assistant`) for native **device control** — turning lights on or off, setting thermostats, locking doors, etc.\n\nThe **Assist Mode** toggle controls what happens when the HA intent processor cannot match a device command: when enabled, unrecognised requests fall through to the next lower-priority agent (such as a cloud LLM), giving you hybrid device-control + Q&A routing.\n\n{priority_info}",
         "data": {
           "agent_name": "Agent Name",
           "priority": "Priority (0–100)",
           "timeout": "Timeout",
           "agent_cache_enabled": "Enable Response Cache",
           "assist_mode": "Assist Mode",
-          "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent"
+          "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent",
+          "agent_min_complexity": "Minimum Complexity",
+          "agent_max_complexity": "Maximum Complexity"
         },
         "data_description": {
           "agent_name": "A friendly name for this agent",
           "priority": "Priority for this agent (typically higher priority for local intent matching)",
           "timeout": "Maximum time to wait for a response from this agent",
           "agent_cache_enabled": "Cache responses from this agent.",
-          "assist_mode": "Only accept responses where HA successfully executed a home control intent (action_done). Non-intent responses fall through to lower-priority agents, enabling hybrid home control + LLM routing.",
-          "guard_rail_enabled_for_agent": "Run guard rail checks on responses from this agent"
+          "assist_mode": "Only accept responses where HA successfully executed a **device control** intent (response_type = action_done). When enabled, any response that is not a device action (e.g. an LLM free-text reply) falls through to the next lower-priority agent — enabling hybrid home control + LLM routing. Disable to also accept free-text responses from the intent processor.",
+          "guard_rail_enabled_for_agent": "Run guard rail checks on responses from this agent",
+          "agent_min_complexity": "Minimum complexity score (1–100) for this agent. Requests scored below this threshold will not be routed here.",
+          "agent_max_complexity": "Maximum complexity score (1–100) for this agent. Requests scored above this threshold will not be routed here."
         }
       },
       "configure_web_search": {
@@ -116,26 +130,30 @@
           "agent_name": "Agent Name",
           "priority": "Priority (1–100)",
           "search_provider": "Search Provider",
-          "search_api_key": "Search API Key",
-          "search_answers_api_key": "Answers API Key",
+          "search_api_key": "Brave Search API Key",
+          "search_answers_api_key": "Brave Answers API Key",
           "search_result_count": "Number of Results",
           "search_max_snippet_len": "Max Snippet Length",
           "timeout": "Timeout",
           "agent_cache_enabled": "Enable Response Cache",
           "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent",
+          "agent_min_complexity": "Minimum Complexity",
+          "agent_max_complexity": "Maximum Complexity",
           "test_connection": "Test connection before saving"
         },
         "data_description": {
           "agent_name": "A friendly name for this agent (e.g. \"Web Search\")",
           "priority": "Priority for this agent — lower numbers are tried first",
           "search_provider": "The web search service to use",
-          "search_api_key": "Your Brave Search subscription key (required for Brave Search and Brave Combined)",
-          "search_answers_api_key": "Your Brave Answers subscription key (required for Brave Answers and Brave Combined — separate subscription from Brave Search)",
+          "search_api_key": "Your Brave Search subscription key (required for 'Brave Search' and 'Brave Combined' providers)",
+          "search_answers_api_key": "Your Brave Answers subscription key (required for 'Brave Answers' and 'Brave Combined' providers). This is a SEPARATE subscription to Brave Search.",
           "search_result_count": "How many search results to include in the response (1–10)",
           "search_max_snippet_len": "Maximum characters per result snippet before truncation",
           "timeout": "Maximum time to wait for search results",
           "agent_cache_enabled": "Cache search results. Disable for queries that always need fresh data.",
           "guard_rail_enabled_for_agent": "Run guard rail checks on search results returned by this agent",
+          "agent_min_complexity": "Minimum complexity score (1–100) for this agent. Requests scored below this threshold will not be routed here.",
+          "agent_max_complexity": "Maximum complexity score (1–100) for this agent. Requests scored above this threshold will not be routed here.",
           "test_connection": "Tick to test your API key(s) without saving. Untick and submit again to save."
         }
       },
@@ -147,13 +165,15 @@
           "priority": "Priority (1–100)",
           "enabled": "Agent Enabled",
           "search_provider": "Search Provider",
-          "search_api_key": "Search API Key (leave blank to keep current key)",
-          "search_answers_api_key": "Answers API Key (leave blank to keep current key)",
+          "search_api_key": "Brave Search API Key (leave blank to keep current key)",
+          "search_answers_api_key": "Brave Answers API Key (leave blank to keep current key)",
           "search_result_count": "Number of Results",
           "search_max_snippet_len": "Max Snippet Length",
           "timeout": "Timeout",
           "agent_cache_enabled": "Enable Response Cache",
           "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent",
+          "agent_min_complexity": "Minimum Complexity",
+          "agent_max_complexity": "Maximum Complexity",
           "test_connection": "Test connection before saving",
           "delete_agent": "Delete this Agent"
         },
@@ -162,13 +182,15 @@
           "priority": "Priority for this agent — lower numbers are tried first",
           "enabled": "Toggle to enable or disable this agent without removing it",
           "search_provider": "The web search service to use",
-          "search_api_key": "Enter a new Brave Search key to replace the current one, or leave blank to keep it unchanged",
-          "search_answers_api_key": "Enter a new Brave Answers key to replace the current one, or leave blank to keep it unchanged",
+          "search_api_key": "Your Brave Search subscription key — enter a new key to replace the current one, or leave blank to keep it unchanged",
+          "search_answers_api_key": "Your Brave Answers subscription key — enter a new key to replace the current one, or leave blank to keep it unchanged. This is a SEPARATE subscription to Brave Search.",
           "search_result_count": "How many search results to include in the response (1–10)",
           "search_max_snippet_len": "Maximum characters per result snippet before truncation",
           "timeout": "Maximum time to wait for search results",
           "agent_cache_enabled": "Cache search results. Disable for queries that always need fresh data.",
           "guard_rail_enabled_for_agent": "Run guard rail checks on search results returned by this agent",
+          "agent_min_complexity": "Minimum complexity score (1–100) for this agent. Requests scored below this threshold will not be routed here.",
+          "agent_max_complexity": "Maximum complexity score (1–100) for this agent. Requests scored above this threshold will not be routed here.",
           "test_connection": "Tick to test your API key(s) without saving. Untick and submit again to save.",
           "delete_agent": "Check this box and submit to permanently delete this agent (you will be asked to confirm)"
         }
@@ -182,7 +204,7 @@
       },
       "configure_routing_agent": {
         "title": "Configure Routing Agent",
-        "description": "Select an installed Home Assistant conversation agent to act as the routing classifier. Only one routing agent is allowed.\n\n{routing_agent_info}",
+        "description": "Select an installed Home Assistant conversation agent to act as the routing classifier. Configure a failover plan when multiple routing agents are used.\n\n{routing_agent_info}",
         "data": {
           "agent_name": "Agent Name",
           "enabled": "Agent Enabled",
@@ -190,7 +212,13 @@
           "timeout": "Routing Timeout",
           "router_log_level": "Logging Level",
           "router_custom_prompt": "Custom Classification Prompt",
-          "router_fallback": "Fallback Behaviour",
+          "router_fallback": "Error Fallback Behaviour",
+          "router_failover_mode": "Failover Plan",
+          "strategy_reasoning": "Reasoning Strategy",
+          "strategy_instruction_following": "Instruction-Following Strategy",
+          "strategy_smart_home_intent": "Smart-Home Intent Strategy",
+          "strategy_factual": "Factual Q&A Strategy",
+          "strategy_memory": "Memory/Context Strategy",
           "delete_agent": "Delete Routing Agent"
         },
         "data_description": {
@@ -200,7 +228,13 @@
           "timeout": "Maximum time to wait for a routing decision (keep short to avoid stalling the pipeline)",
           "router_log_level": "Controls how much routing detail is written to the Home Assistant log",
           "router_custom_prompt": "Override the built-in JSON classification prompt. Leave blank to use the default prompt. Must instruct the agent to return JSON with \"local_ha\" (bool) and \"complexity\" (0–100) fields.",
-          "router_fallback": "What to do when the routing agent errors, times out, or returns an unparseable response",
+          "router_fallback": "What to do when this routing agent errors, times out, or returns an unparseable response",
+          "router_failover_mode": "How multiple routing agents work together. 'Primary only' uses just this router. 'Primary + backup' falls through to the next-priority router on error. 'Priority order' tries all routers in order and stops at the first success.",
+          "strategy_reasoning": "Agent selection strategy when the request requires multi-step reasoning. 'Default' uses benchmark scores; 'Fastest' picks the lowest-latency agent; 'Most capable' picks the highest-scoring agent; 'Local only' restricts to Ollama or LOCAL_HA agents.",
+          "strategy_instruction_following": "Agent selection strategy when the request requires following precise instructions or formatting rules.",
+          "strategy_smart_home_intent": "Agent selection strategy when the request is a smart-home device control command.",
+          "strategy_factual": "Agent selection strategy when the request asks for a factual answer.",
+          "strategy_memory": "Agent selection strategy when the request requires remembering context from earlier in the conversation.",
           "delete_agent": "Check this box and submit to permanently delete the routing agent (you will be asked to confirm)"
         }
       },
@@ -217,6 +251,8 @@
           "system_prompt": "System Prompt",
           "agent_cache_enabled": "Enable Response Cache",
           "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent",
+          "agent_min_complexity": "Minimum Complexity",
+          "agent_max_complexity": "Maximum Complexity",
           "delete_agent": "Delete this Agent"
         },
         "data_description": {
@@ -229,12 +265,14 @@
           "system_prompt": "Optional system-level instructions prepended to every conversation. Leave blank for none.",
           "agent_cache_enabled": "Cache responses from this agent. Disable to always get a fresh response.",
           "guard_rail_enabled_for_agent": "Run guard rail checks on responses from this agent",
+          "agent_min_complexity": "Minimum complexity score (1–100) for this agent. Requests scored below this threshold will not be routed here.",
+          "agent_max_complexity": "Maximum complexity score (1–100) for this agent. Requests scored above this threshold will not be routed here.",
           "delete_agent": "Check this box and submit to permanently delete this agent (you will be asked to confirm)"
         }
       },
-      "edit_agent_existing": {
-        "title": "Edit Existing Integration Agent",
-        "description": "Edit settings for this conversation agent.\n\n{priority_info}",
+      "edit_agent_integrated": {
+        "title": "Edit HA Conversation Agent",
+        "description": "Edit settings for this HA Conversation Agent (routes to your chosen HA-registered LLM for Q&A).\n\n{priority_info}",
         "data": {
           "agent_name": "Agent Name",
           "priority": "Priority (0–100)",
@@ -243,6 +281,8 @@
           "timeout": "Timeout",
           "agent_cache_enabled": "Enable Response Cache",
           "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent",
+          "agent_min_complexity": "Minimum Complexity",
+          "agent_max_complexity": "Maximum Complexity",
           "delete_agent": "Delete this Agent"
         },
         "data_description": {
@@ -253,12 +293,14 @@
           "timeout": "Maximum time to wait for a response from this agent",
           "agent_cache_enabled": "Cache responses from this agent. Disable to always get a fresh response.",
           "guard_rail_enabled_for_agent": "Run guard rail checks on responses from this agent",
+          "agent_min_complexity": "Minimum complexity score (1–100) for this agent. Requests scored below this threshold will not be routed here.",
+          "agent_max_complexity": "Maximum complexity score (1–100) for this agent. Requests scored above this threshold will not be routed here.",
           "delete_agent": "Check this box and submit to permanently delete this agent (you will be asked to confirm)"
         }
       },
       "edit_agent_local": {
-        "title": "Edit Home Assistant Agent",
-        "description": "Edit settings for this local Home Assistant agent.\n\n{priority_info}",
+        "title": "Edit HA Intent Processor Agent",
+        "description": "Edit settings for this HA Intent Processor agent (routes to `conversation.home_assistant` for device control).\n\n{priority_info}",
         "data": {
           "agent_name": "Agent Name",
           "priority": "Priority (0–100)",
@@ -267,6 +309,8 @@
           "agent_cache_enabled": "Enable Response Cache",
           "assist_mode": "Assist Mode",
           "guard_rail_enabled_for_agent": "Enable Guard Rails for this Agent",
+          "agent_min_complexity": "Minimum Complexity",
+          "agent_max_complexity": "Maximum Complexity",
           "delete_agent": "Delete this Agent"
         },
         "data_description": {
@@ -275,8 +319,10 @@
           "enabled": "Toggle to enable or disable this agent without removing it",
           "timeout": "Maximum time to wait for a response from this agent",
           "agent_cache_enabled": "Cache responses from this agent.",
-          "assist_mode": "Only accept responses where HA successfully executed a home control intent (action_done). Non-intent responses fall through to lower-priority agents, enabling hybrid home control + LLM routing.",
+          "assist_mode": "Only accept responses where HA successfully executed a **device control** intent (response_type = action_done). When enabled, any response that is not a device action falls through to the next lower-priority agent — enabling hybrid home control + LLM routing. Disable to also accept free-text responses from the intent processor.",
           "guard_rail_enabled_for_agent": "Run guard rail checks on responses from this agent",
+          "agent_min_complexity": "Minimum complexity score (1–100) for this agent. Requests scored below this threshold will not be routed here.",
+          "agent_max_complexity": "Maximum complexity score (1–100) for this agent. Requests scored above this threshold will not be routed here.",
           "delete_agent": "Check this box and submit to permanently delete this agent (you will be asked to confirm)"
         }
       },
@@ -296,16 +342,30 @@
         "data": {
           "enable_home_control": "Enable Home Control",
           "force_response_language": "Force Response Language",
+          "split_compound_commands": "Split Compound Commands",
           "response_cache_enabled": "Enable Response Cache",
           "response_cache_ttl": "Cache TTL",
-          "purge_cache_now": "Purge Cache Now"
+          "purge_cache_now": "Purge Cache Now",
+          "response_cache_semantic": "Enable Semantic Cache Keying",
+          "semantic_cache_ttl": "Semantic Cache TTL",
+          "max_retries": "Max Retries",
+          "retry_base_delay": "Retry Base Delay",
+          "benchmark_warm_up_delay": "Benchmark Warm-up Delay",
+          "benchmark_inter_probe_delay": "Benchmark Inter-Probe Delay",
+          "benchmark_debug_logging": "Log Probe Responses (Debug)"
         },
         "data_description": {
           "enable_home_control": "Allow NeuralBridge to control Home Assistant devices. When enabled, the Assist UI shows 'This assistant can control your home'. Add a Home Assistant sub-agent at a low priority number to handle device commands, with LLM agents at higher priorities for general questions.",
           "force_response_language": "When enabled, Ollama agents are instructed to respond in the same language the user is speaking (e.g. speak French → agent replies in French). Disable this to let the model respond in its default trained language.",
+          "split_compound_commands": "When enabled, compound voice commands containing conjunctions (\"and\", \"then\", \"also\", \"after that\") are split into individual commands, each processed by the Local HA agent independently. Only applies when a Local HA agent is present in the pipeline.",
           "response_cache_enabled": "Cache agent responses to avoid repeated calls for identical inputs.",
           "response_cache_ttl": "How long (in seconds) a cached response remains valid before expiring.",
-          "purge_cache_now": "Immediately discard all currently cached responses. Useful after changing agent configurations."
+          "purge_cache_now": "Immediately discard all currently cached responses. Useful after changing agent configurations.",
+          "response_cache_semantic": "When enabled, paraphrase variants of the same question (e.g. 'What is the weather?' and 'How is the weather today?') share the same cache entry.",
+          "semantic_cache_ttl": "How long (in seconds) a semantically-keyed cache entry remains valid. Should be shorter than the exact TTL due to the looser key matching.",
+          "benchmark_warm_up_delay": "How long (in seconds) NeuralBridge waits after startup before running the first benchmark probe. Increase this value on slow hardware to allow Ollama to fully load its models.",
+          "benchmark_inter_probe_delay": "How long (in seconds) NeuralBridge pauses between each probe request during benchmarking. A warm-up request is also sent before the first scored probe to ensure the model is fully loaded. Increase this value if your Ollama server processes only one request at a time to avoid contention.",
+          "benchmark_debug_logging": "When enabled, every benchmark probe response is logged at WARNING level so you can see exactly what each agent returned and why probes passed or failed. Disable after debugging to avoid log noise."
         }
       },
       "configure_guard_rails": {
@@ -330,6 +390,22 @@
           "guard_rail_ai_threshold": "Confidence threshold below which AI checking is triggered (0.5 = check often, 1.0 = rules only)"
         }
       },
+      "configure_high_stakes": {
+        "title": "High-Stakes Action Confirmation",
+        "description": "{info}",
+        "data": {
+          "high_stakes_enabled": "Enable High-Stakes Confirmation",
+          "high_stakes_domains": "Protected Domains",
+          "high_stakes_secret_enabled": "Require Passphrase",
+          "high_stakes_secret": "Passphrase"
+        },
+        "data_description": {
+          "high_stakes_enabled": "When enabled, actions targeting the selected domains require explicit confirmation before execution",
+          "high_stakes_domains": "HA domains whose actions will be intercepted and held pending confirmation",
+          "high_stakes_secret_enabled": "Require the user to say a specific passphrase instead of a simple yes/no to confirm the action",
+          "high_stakes_secret": "The passphrase the user must say to confirm a high-stakes action (leave blank to use yes/no)"
+        }
+      },
       "language_settings": {
         "title": "Language Settings",
         "description": "Select your preferred language for NeuralBridge runtime responses and interface text. Reload the integration after changing this setting.",
@@ -338,6 +414,16 @@
         },
         "data_description": {
           "language": "Choose the language for NeuralBridge responses and interface elements. The integration must be reloaded for this change to take full effect."
+        }
+      },
+      "run_benchmarks_now": {
+        "title": "Benchmark Agents",
+        "description": "Benchmarks have been started for all eligible agents. Click **Submit** to refresh the status below.\n\n{status_table}\n\n*LOCAL_HA and Web Search agents are skipped — benchmarks are not meaningful for those types.*",
+        "data": {
+          "back_to_menu": "Return to main menu"
+        },
+        "data_description": {
+          "back_to_menu": "Toggle on and submit to exit back to the main menu. Leave off and submit to refresh the status."
         }
       }
     },
@@ -364,6 +450,81 @@
           "name": "Conversation ID",
           "description": "The conversation ID to clear (e.g. the Alexa sessionId passed as conversation_id to the HA Conversation API)."
         }
+      }
+    },
+    "run_benchmark": {
+      "name": "Run benchmark",
+      "description": "Triggers an immediate benchmark profiling run for the specified NeuralBridge agent. The agent must be of type Ollama or an existing HA conversation integration.",
+      "fields": {
+        "agent_id": {
+          "name": "Agent ID",
+          "description": "The internal UUID of the agent to benchmark (visible in the NeuralBridge sensor attributes)."
+        }
+      }
+    },
+    "clear_preferences": {
+      "name": "Clear preferences",
+      "description": "Clears all learned user preferences stored by NeuralBridge. This resets the preference memory to an empty state across all active config entries."
+    },
+    "manage_preference": {
+      "name": "Manage preference",
+      "description": "Adds, edits, or removes a single preference entry in NeuralBridge's preference memory. Changes take effect immediately across all active config entries.",
+      "fields": {
+        "action": {
+          "name": "Action",
+          "description": "Whether to add/edit or remove the preference entry."
+        },
+        "key": {
+          "name": "Key",
+          "description": "The preference key (e.g. 'news_source', 'home_city'). Used to identify the preference entry."
+        },
+        "value": {
+          "name": "Value",
+          "description": "The preference value (e.g. 'BBC'). Required for add/edit actions; ignored for remove."
+        },
+        "category": {
+          "name": "Category",
+          "description": "The preference category (source, location, or format). Defaults to 'source' if not provided."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "NeuralBridge is not loaded. Set up or enable the integration, then try again."
+    },
+    "unknown_agent": {
+      "message": "No NeuralBridge agent has the ID {agent_id}."
+    },
+    "benchmark_not_supported": {
+      "message": "Agent {agent_id} cannot be benchmarked. Only Ollama agents and Home Assistant conversation agents are benchmarked."
+    },
+    "value_required": {
+      "message": "A value is required to {action} a preference."
+    },
+    "unknown_preference": {
+      "message": "No preference with the key {key} exists."
+    },
+    "preference_store_failed": {
+      "message": "The preference store could not be updated."
+    },
+    "storage_unavailable": {
+      "message": "NeuralBridge could not read its stored benchmark profiles or preferences. Home Assistant will retry."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "statistics": {
+        "name": "Statistics"
+      },
+      "preferences": {
+        "name": "Preferences"
+      },
+      "agent": {
+        "name": "{agent_name}"
+      },
+      "router_agent": {
+        "name": "{agent_name}"
       }
     }
   }

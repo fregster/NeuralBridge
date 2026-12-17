@@ -69,8 +69,8 @@ Router agents return a JSON object which is parsed into a `RouterDecision` datac
 ```python
 @dataclass
 class RouterDecision:
-    local_ha: bool    # True = pin to LOCAL_HA agents
-    complexity: int   # 0 = block; 1–100 = estimated complexity score
+    local_ha: bool  # True = pin to LOCAL_HA agents
+    complexity: int  # 0 = block; 1–100 = estimated complexity score
 ```
 
 The `_apply_router_decision()` function in `conversation.py` uses this to filter the

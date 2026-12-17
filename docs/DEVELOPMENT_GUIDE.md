@@ -52,9 +52,11 @@ async def test_function_name_success(hass, mock_config_entry):
     assert result is not None
     assert result.response.text == "expected response"
 
+
 async def test_function_name_error(hass, mock_config_entry):
     """Test function handles errors correctly."""
     # Test error handling
+
 
 async def test_function_name_edge_case(hass, mock_config_entry):
     """Test function with edge case input."""
@@ -137,6 +139,7 @@ async def process_agent(config: dict) -> Result | None:
            raise ValueError("URL cannot contain credentials")
        return url.rstrip("/")
 
+
    # Bad: No validation
    def use_url(url: str) -> str:
        return url  # Accepts anything!
@@ -193,6 +196,7 @@ async def route_query(query: str) -> str:
     # Only then use cloud
     return await try_cloud_agents(query)
 
+
 # Bad: Cloud-first
 async def route_query(query: str) -> str:
     """Privacy not considered."""
@@ -229,6 +233,7 @@ mypy custom_components
 # Good: Full type hints
 from typing import Any
 
+
 async def process_agent(
     config: dict[str, Any],
     user_input: ConversationInput,
@@ -236,6 +241,7 @@ async def process_agent(
 ) -> ConversationResult | None:
     """Process input with agent."""
     ...
+
 
 # Bad: No type hints
 async def process_agent(config, user_input, timeout=30):
@@ -252,7 +258,7 @@ def calculate_priority(
 ) -> int:
     """Calculate agent priority from configuration.
 
-    Priority 0 indicates a router/filter agent. Priority 1-100
+    Priority 0 (or `is_router=True`) indicates a router/filter agent. Priority 1-100
     indicates processing agents, with lower values having higher
     priority.
 
@@ -286,6 +292,7 @@ def calculate_priority(
 
 ```python
 """Module docstring."""
+
 from __future__ import annotations  # Always first
 
 import asyncio  # Standard library
@@ -325,6 +332,7 @@ async def fetch_data(url: str) -> dict[str, Any] | None:
         return None
     # Let unexpected errors bubble up
 
+
 # Bad: Catch-all
 async def fetch_data(url: str) -> dict[str, Any] | None:
     """Fetch data from URL."""
@@ -363,7 +371,7 @@ _LOGGER.info("API key: %s", api_key)  # NEVER log secrets!
 
 ```bash
 # Clone repository
-git clone https://github.com/pfrye/NeuralBridge.git
+git clone https://github.com/fregster/NeuralBridge.git
 cd NeuralBridge
 
 # Create virtual environment
@@ -455,6 +463,7 @@ async def fetch_with_timeout(url: str, timeout: int = 30) -> str | None:
         _LOGGER.warning("Request timed out after %d seconds", timeout)
         return None
 
+
 # Bad: No timeout
 async def fetch(url: str) -> str:
     """Fetch URL."""
@@ -488,6 +497,7 @@ class MyClient:
         """Exit context manager."""
         await self.close()
 
+
 # Usage
 async with MyClient() as client:
     result = await client.fetch(url)
@@ -500,15 +510,17 @@ import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 
 # Good: Schema validation
-AGENT_SCHEMA = vol.Schema({
-    vol.Required(CONF_NAME): cv.string,
-    vol.Required(CONF_PRIORITY): vol.All(
-        vol.Coerce(int),
-        vol.Range(min=0, max=100),
-    ),
-    vol.Optional(CONF_TIMEOUT, default=30): cv.positive_int,
-    vol.Optional(CONF_URL): cv.url,
-})
+AGENT_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_NAME): cv.string,
+        vol.Required(CONF_PRIORITY): vol.All(
+            vol.Coerce(int),
+            vol.Range(min=0, max=100),
+        ),
+        vol.Optional(CONF_TIMEOUT, default=30): cv.positive_int,
+        vol.Optional(CONF_URL): cv.url,
+    }
+)
 
 # Validate
 try:

@@ -6,15 +6,17 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
+import pytest
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.neuralbridge.agent_benchmark import BenchmarkProfile, BenchmarkStatus
 from custom_components.neuralbridge.config_flow import (
     NeuralBridgeConfigFlow,
     NeuralBridgeOptionsFlowHandler,
 )
 from custom_components.neuralbridge.const import (
-    AGENT_TYPE_EXISTING,
+    AGENT_TYPE_INTEGRATED,
     AGENT_TYPE_LOCAL_HA,
     AGENT_TYPE_OLLAMA,
     AGENT_TYPE_WEB_SEARCH,
@@ -33,6 +35,10 @@ from custom_components.neuralbridge.const import (
     CONF_GUARD_RAIL_ENABLED,
     CONF_GUARD_RAIL_ENABLED_FOR_AGENT,
     CONF_GUARD_RAIL_RULES,
+    CONF_HIGH_STAKES_DOMAINS,
+    CONF_HIGH_STAKES_ENABLED,
+    CONF_HIGH_STAKES_SECRET,
+    CONF_HIGH_STAKES_SECRET_ENABLED,
     CONF_IS_ROUTER,
     CONF_LANGUAGE,
     CONF_MAX_RETRIES,
@@ -52,7 +58,6 @@ from custom_components.neuralbridge.const import (
     CONF_SEARCH_RESULT_COUNT,
     CONF_SYSTEM_PROMPT,
     CONF_TIMEOUT,
-    DATA_RESPONSE_CACHE,
     DEFAULT_AGENT_CACHE_ENABLED,
     DEFAULT_DEFAULT_PROMPT,
     DEFAULT_ENABLE_HOME_CONTROL,
@@ -60,9 +65,14 @@ from custom_components.neuralbridge.const import (
     DEFAULT_GUARD_RAIL_ACTION,
     DEFAULT_GUARD_RAIL_AI_THRESHOLD,
     DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
+    DEFAULT_HIGH_STAKES_DOMAINS,
+    DEFAULT_HIGH_STAKES_ENABLED,
+    DEFAULT_HIGH_STAKES_SECRET,
+    DEFAULT_HIGH_STAKES_SECRET_ENABLED,
     DEFAULT_LANGUAGE,
     DEFAULT_OLLAMA_URL,
     DEFAULT_RESPONSE_CACHE_ENABLED,
+    DEFAULT_RESPONSE_CACHE_SEMANTIC,
     DEFAULT_RESPONSE_CACHE_TTL,
     DEFAULT_ROUTER_CUSTOM_PROMPT,
     DEFAULT_ROUTER_FALLBACK,
@@ -71,6 +81,7 @@ from custom_components.neuralbridge.const import (
     DEFAULT_SEARCH_MAX_SNIPPET_LEN,
     DEFAULT_SEARCH_RESULT_COUNT,
     DEFAULT_SEARCH_TIMEOUT,
+    DEFAULT_SEMANTIC_CACHE_TTL,
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_TIMEOUT,
     DOMAIN,
@@ -85,15 +96,19 @@ from custom_components.neuralbridge.const import (
     SEARCH_PROVIDER_BRAVE_ANSWERS,
     SEARCH_PROVIDER_BRAVE_COMBINED,
 )
+from tests.conftest import build_runtime_data
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+    from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-_PATCH_SESSION = "custom_components.neuralbridge.config_flow.aiohttp.ClientSession"
+_OLLAMA_URL = "http://localhost:11434"
+_BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
+_BRAVE_ANSWERS_URL = "https://api.search.brave.com/res/v1/answer"
 
 
 def _make_config_flow(hass: HomeAssistant) -> NeuralBridgeConfigFlow:
@@ -135,33 +150,6 @@ def _entry_with_agents(hass: HomeAssistant, agents: list[dict[str, Any]]) -> Moc
     return entry
 
 
-def _make_session_cm(status: int = 200, models: list[str] | None = None) -> MagicMock:
-    """Build nested async-context-manager mocks for _validate_ollama_connection.
-
-    Simulates::
-
-        async with aiohttp.ClientSession() as session:
-            async with session.get(...) as response:
-                ...
-    """
-    mock_response = MagicMock()
-    mock_response.status = status
-    mock_response.json = AsyncMock(return_value={"models": [{"name": m} for m in (models or [])]})
-
-    get_cm = MagicMock()
-    get_cm.__aenter__ = AsyncMock(return_value=mock_response)
-    get_cm.__aexit__ = AsyncMock(return_value=None)
-
-    mock_session = MagicMock()
-    mock_session.get = MagicMock(return_value=get_cm)
-
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    return session_cm
-
-
 def _ollama_agent(agent_id: str = "agent-1", **overrides: Any) -> dict[str, Any]:
     """Return a minimal Ollama agent config dict."""
     base: dict[str, Any] = {
@@ -185,7 +173,7 @@ def _existing_agent(agent_id: str = "agent-2", **overrides: Any) -> dict[str, An
     """Return a minimal existing-integration agent config dict."""
     base: dict[str, Any] = {
         "id": agent_id,
-        CONF_AGENT_TYPE: AGENT_TYPE_EXISTING,
+        CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
         CONF_AGENT_ENABLED: True,
         CONF_AGENT_NAME: "Test Existing",
         CONF_PRIORITY: 20,
@@ -230,98 +218,36 @@ async def test_validate_ollama_connection_invalid_scheme(
 
 
 # ---------------------------------------------------------------------------
-# Test 2 — _validate_ollama_connection: aiohttp.ClientError → 'cannot_connect'
+# Tests 2-6 — _validate_ollama_connection over HA's shared session (aioclient_mock)
 # ---------------------------------------------------------------------------
 
 
-async def test_validate_ollama_connection_client_error(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("mock_kwargs", "expected"),
+    [
+        ({"exc": aiohttp.ClientError("connection refused")}, "cannot_connect"),
+        ({"status": 503}, "cannot_connect"),
+        ({"json": {"models": [{"name": "codellama"}, {"name": "mistral"}]}}, "model_not_found"),
+        ({"json": {"models": [{"name": "llama3"}, {"name": "codellama"}]}}, None),
+        ({"exc": RuntimeError("unexpected")}, "unknown"),
+    ],
+    ids=["client_error", "non_200", "model_not_found", "success", "unexpected_error"],
+)
+async def test_validate_ollama_connection_http(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    mock_kwargs: dict[str, Any],
+    expected: str | None,
 ) -> None:
-    """aiohttp.ClientError raised during GET returns 'cannot_connect'."""
+    """/api/tags is fetched through HA's shared session; each outcome maps to its error key."""
+    aioclient_mock.get(f"{_OLLAMA_URL}/api/tags", **mock_kwargs)
     handler = _make_handler(mock_config_entry, hass)
 
-    get_cm = MagicMock()
-    get_cm.__aenter__ = AsyncMock(side_effect=aiohttp.ClientError("connection refused"))
-    get_cm.__aexit__ = AsyncMock(return_value=None)
+    result = await handler._validate_ollama_connection(_OLLAMA_URL, "llama3")
 
-    mock_session = MagicMock()
-    mock_session.get = MagicMock(return_value=get_cm)
-
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(_PATCH_SESSION, return_value=session_cm):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-
-    assert result == "cannot_connect"
-
-
-# ---------------------------------------------------------------------------
-# Test 3 — _validate_ollama_connection: non-200 status → 'cannot_connect'
-# ---------------------------------------------------------------------------
-
-
-async def test_validate_ollama_connection_non_200(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 503 from /api/tags returns 'cannot_connect'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_SESSION, return_value=_make_session_cm(status=503)):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-    assert result == "cannot_connect"
-
-
-# ---------------------------------------------------------------------------
-# Test 4 — _validate_ollama_connection: model absent → 'model_not_found'
-# ---------------------------------------------------------------------------
-
-
-async def test_validate_ollama_connection_model_not_found(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Requested model absent from the server's model list returns 'model_not_found'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = _make_session_cm(status=200, models=["codellama", "mistral"])
-    with patch(_PATCH_SESSION, return_value=session_cm):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-    assert result == "model_not_found"
-
-
-# ---------------------------------------------------------------------------
-# Test 5 — _validate_ollama_connection: model present → None (success)
-# ---------------------------------------------------------------------------
-
-
-async def test_validate_ollama_connection_success(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Model present in server list returns None (no error)."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = _make_session_cm(status=200, models=["llama3", "codellama"])
-    with patch(_PATCH_SESSION, return_value=session_cm):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-    assert result is None
-
-
-# ---------------------------------------------------------------------------
-# Test 6 — _validate_ollama_connection: unexpected exception → 'unknown'
-# ---------------------------------------------------------------------------
-
-
-async def test_validate_ollama_connection_unexpected_error(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Unexpected exception during validation returns 'unknown'."""
-    handler = _make_handler(mock_config_entry, hass)
-
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=RuntimeError("unexpected"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(_PATCH_SESSION, return_value=session_cm):
-        result = await handler._validate_ollama_connection("http://localhost:11434", "llama3")
-    assert result == "unknown"
+    assert result == expected
+    assert aioclient_mock.call_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -378,8 +304,10 @@ async def test_options_flow_init_shows_menu(
         "configure_routing_agent",
         "manage_agents",
         "configure_guard_rails",
+        "configure_high_stakes",
         "advanced_settings",
         "language_settings",
+        "run_benchmarks_now",
         "done",
     }
 
@@ -415,18 +343,18 @@ async def test_options_flow_add_agent_routes_to_ollama(
 
 
 # ---------------------------------------------------------------------------
-# Test 12 — Options flow: selecting AGENT_TYPE_EXISTING routes to configure_existing
+# Test 12 — Options flow: selecting AGENT_TYPE_INTEGRATED routes to configure_integrated
 # ---------------------------------------------------------------------------
 
 
 async def test_options_flow_add_agent_routes_to_existing(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Selecting AGENT_TYPE_EXISTING routes to configure_existing form."""
+    """Selecting AGENT_TYPE_INTEGRATED routes to configure_integrated form."""
     handler = _make_handler(mock_config_entry, hass)
-    result = await handler.async_step_add_agent({CONF_AGENT_TYPE: AGENT_TYPE_EXISTING})
+    result = await handler.async_step_add_agent({CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED})
     assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "configure_existing"
+    assert result["step_id"] == "configure_integrated"
 
 
 # ---------------------------------------------------------------------------
@@ -509,11 +437,11 @@ async def test_configure_ollama_success(
 
 
 # ---------------------------------------------------------------------------
-# Test 16 — configure_existing: success appends new agent
+# Test 16 — configure_integrated: success appends new agent
 # ---------------------------------------------------------------------------
 
 
-async def test_configure_existing_success(
+async def test_configure_integrated_success(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
     """Successful existing-agent configuration appends the new agent."""
@@ -524,7 +452,7 @@ async def test_configure_existing_success(
         "async_create_entry",
         return_value={"type": FlowResultType.CREATE_ENTRY, "data": {}},
     ):
-        await handler.async_step_configure_existing(
+        await handler.async_step_configure_integrated(
             {
                 CONF_AGENT_NAME: "ChatGPT",
                 CONF_PRIORITY: 20,
@@ -535,7 +463,7 @@ async def test_configure_existing_success(
 
     agents = mock_config_entry.data.get(CONF_AGENTS, [])
     assert len(agents) == 1
-    assert agents[0][CONF_AGENT_TYPE] == AGENT_TYPE_EXISTING
+    assert agents[0][CONF_AGENT_TYPE] == AGENT_TYPE_INTEGRATED
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +529,62 @@ async def test_manage_agents_with_agents_shows_dropdown(hass: HomeAssistant) -> 
 
 
 # ---------------------------------------------------------------------------
+# Test 19b — manage_agents: routing-agent-only list shows no schema
+# ---------------------------------------------------------------------------
+
+
+async def test_manage_agents_routing_agent_only_shows_no_schema(hass: HomeAssistant) -> None:
+    """When only routing agents exist they are excluded, so no dropdown is shown."""
+    router: dict[str, Any] = {
+        "id": "router-1",
+        CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
+        CONF_AGENT_ENABLED: True,
+        CONF_AGENT_NAME: "Routing agent",
+        CONF_PRIORITY: PRIORITY_ROUTER,
+        CONF_IS_ROUTER: True,
+        CONF_ENTITY_ID: "conversation.gemini",
+        CONF_TIMEOUT: DEFAULT_TIMEOUT,
+    }
+    entry = _entry_with_agents(hass, [router])
+    handler = _make_handler(entry, hass)
+    result = await handler.async_step_manage_agents()
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "manage_agents"
+    assert result.get("data_schema") is None
+
+
+# ---------------------------------------------------------------------------
+# Test 19c — manage_agents: mixed list excludes routing agent from dropdown
+# ---------------------------------------------------------------------------
+
+
+async def test_manage_agents_excludes_routing_agent_from_dropdown(hass: HomeAssistant) -> None:
+    """Routing agents are excluded; only non-routing agents appear in the dropdown."""
+    router: dict[str, Any] = {
+        "id": "router-1",
+        CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
+        CONF_AGENT_ENABLED: True,
+        CONF_AGENT_NAME: "Routing agent",
+        CONF_PRIORITY: PRIORITY_ROUTER,
+        CONF_IS_ROUTER: True,
+        CONF_ENTITY_ID: "conversation.gemini",
+        CONF_TIMEOUT: DEFAULT_TIMEOUT,
+    }
+    normal = _ollama_agent(agent_id="agent-2")
+    entry = _entry_with_agents(hass, [router, normal])
+    handler = _make_handler(entry, hass)
+    result = await handler.async_step_manage_agents()
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "manage_agents"
+    assert result["data_schema"] is not None
+    # Only the non-routing agent should appear as an option
+    options = result["data_schema"].schema["agent_id"].config["options"]
+    option_values = [o["value"] for o in options]
+    assert normal["id"] in option_values
+    assert router["id"] not in option_values
+
+
+# ---------------------------------------------------------------------------
 # Test 20 — manage_agents: submitting selection routes directly to edit step
 # ---------------------------------------------------------------------------
 
@@ -659,21 +643,21 @@ async def test_route_to_edit_step_ollama(hass: HomeAssistant) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Test 23 — _route_to_edit_step: Existing type routes to edit_agent_existing
+# Test 23 — _route_to_edit_step: Existing type routes to edit_agent_integrated
 # ---------------------------------------------------------------------------
 
 
 async def test_route_to_edit_step_existing(hass: HomeAssistant) -> None:
-    """Existing-integration agent type routes to async_step_edit_agent_existing."""
+    """Existing-integration agent type routes to async_step_edit_agent_integrated."""
     agent = _existing_agent()
     entry = _entry_with_agents(hass, [agent])
     handler = _make_handler(entry, hass)
     handler._agent_data["_selected_agent_id"] = agent["id"]
 
     with patch.object(
-        handler, "async_step_edit_agent_existing", new_callable=AsyncMock
+        handler, "async_step_edit_agent_integrated", new_callable=AsyncMock
     ) as mock_edit:
-        mock_edit.return_value = {"type": FlowResultType.FORM, "step_id": "edit_agent_existing"}
+        mock_edit.return_value = {"type": FlowResultType.FORM, "step_id": "edit_agent_integrated"}
         await handler._route_to_edit_step()
 
     mock_edit.assert_called_once()
@@ -897,28 +881,28 @@ async def test_edit_agent_ollama_delete_routes_to_confirm(hass: HomeAssistant) -
 
 
 # ---------------------------------------------------------------------------
-# Test 31 — edit_agent_existing: shows pre-populated form
+# Test 31 — edit_agent_integrated: shows pre-populated form
 # ---------------------------------------------------------------------------
 
 
-async def test_edit_agent_existing_shows_form(hass: HomeAssistant) -> None:
-    """async_step_edit_agent_existing without input returns a FORM."""
+async def test_edit_agent_integrated_shows_form(hass: HomeAssistant) -> None:
+    """async_step_edit_agent_integrated without input returns a FORM."""
     agent = _existing_agent()
     entry = _entry_with_agents(hass, [agent])
     handler = _make_handler(entry, hass)
     handler._agent_data["_editing_agent"] = dict(agent)
 
-    result = await handler.async_step_edit_agent_existing()
+    result = await handler.async_step_edit_agent_integrated()
     assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "edit_agent_existing"
+    assert result["step_id"] == "edit_agent_integrated"
 
 
 # ---------------------------------------------------------------------------
-# Test 32 — edit_agent_existing: success updates agent in place
+# Test 32 — edit_agent_integrated: success updates agent in place
 # ---------------------------------------------------------------------------
 
 
-async def test_edit_agent_existing_success(hass: HomeAssistant) -> None:
+async def test_edit_agent_integrated_success(hass: HomeAssistant) -> None:
     """Successful edit updates the existing agent without changing id or type."""
     agent = _existing_agent()
     entry = _entry_with_agents(hass, [agent])
@@ -930,7 +914,7 @@ async def test_edit_agent_existing_success(hass: HomeAssistant) -> None:
         "async_create_entry",
         return_value={"type": FlowResultType.CREATE_ENTRY, "data": {}},
     ):
-        await handler.async_step_edit_agent_existing(
+        await handler.async_step_edit_agent_integrated(
             {
                 CONF_AGENT_NAME: "Updated ChatGPT",
                 CONF_PRIORITY: 15,
@@ -945,17 +929,17 @@ async def test_edit_agent_existing_success(hass: HomeAssistant) -> None:
     assert len(agents) == 1
     updated = agents[0]
     assert updated["id"] == agent["id"]
-    assert updated[CONF_AGENT_TYPE] == AGENT_TYPE_EXISTING
+    assert updated[CONF_AGENT_TYPE] == AGENT_TYPE_INTEGRATED
     assert updated[CONF_AGENT_NAME] == "Updated ChatGPT"
     assert updated[CONF_ENTITY_ID] == "conversation.openai_gpt4"
 
 
 # ---------------------------------------------------------------------------
-# Test 33 — edit_agent_existing: enabled field saved when explicitly set
+# Test 33 — edit_agent_integrated: enabled field saved when explicitly set
 # ---------------------------------------------------------------------------
 
 
-async def test_edit_agent_existing_saves_enabled_false(hass: HomeAssistant) -> None:
+async def test_edit_agent_integrated_saves_enabled_false(hass: HomeAssistant) -> None:
     """Editing existing agent with CONF_AGENT_ENABLED=False disables the agent."""
     agent = _existing_agent(**{CONF_AGENT_ENABLED: True})
     entry = _entry_with_agents(hass, [agent])
@@ -967,7 +951,7 @@ async def test_edit_agent_existing_saves_enabled_false(hass: HomeAssistant) -> N
         "async_create_entry",
         return_value={"type": FlowResultType.CREATE_ENTRY, "data": {}},
     ):
-        await handler.async_step_edit_agent_existing(
+        await handler.async_step_edit_agent_integrated(
             {
                 CONF_AGENT_NAME: agent[CONF_AGENT_NAME],
                 CONF_PRIORITY: agent[CONF_PRIORITY],
@@ -980,11 +964,11 @@ async def test_edit_agent_existing_saves_enabled_false(hass: HomeAssistant) -> N
 
 
 # ---------------------------------------------------------------------------
-# Test 34 — edit_agent_existing: delete_agent=True routes to confirmation step
+# Test 34 — edit_agent_integrated: delete_agent=True routes to confirmation step
 # ---------------------------------------------------------------------------
 
 
-async def test_edit_agent_existing_delete_routes_to_confirm(hass: HomeAssistant) -> None:
+async def test_edit_agent_integrated_delete_routes_to_confirm(hass: HomeAssistant) -> None:
     """Submitting with delete_agent=True routes to the confirm_delete_agent step."""
     agent = _existing_agent()
     entry = _entry_with_agents(hass, [agent])
@@ -995,7 +979,7 @@ async def test_edit_agent_existing_delete_routes_to_confirm(hass: HomeAssistant)
         handler, "async_step_confirm_delete_agent", new_callable=AsyncMock
     ) as mock_confirm:
         mock_confirm.return_value = {"type": FlowResultType.FORM, "step_id": "confirm_delete_agent"}
-        await handler.async_step_edit_agent_existing(
+        await handler.async_step_edit_agent_integrated(
             {
                 CONF_AGENT_NAME: agent[CONF_AGENT_NAME],
                 CONF_PRIORITY: agent[CONF_PRIORITY],
@@ -1236,8 +1220,7 @@ async def test_advanced_settings_purges_cache(hass: HomeAssistant) -> None:
     mock_cache.invalidate.return_value = 3
 
     entry = _entry_with_agents(hass, [])
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_RESPONSE_CACHE: mock_cache}
+    build_runtime_data(hass, entry, response_cache=mock_cache)
 
     handler = _make_handler(entry, hass)
 
@@ -1255,7 +1238,12 @@ async def test_advanced_settings_purges_cache(hass: HomeAssistant) -> None:
         )
 
     mock_cache.invalidate.assert_called_once()
-    mock_cache.configure.assert_called_once_with(enabled=True, ttl_seconds=300)
+    mock_cache.configure.assert_called_once_with(
+        enabled=True,
+        ttl_seconds=300,
+        semantic=DEFAULT_RESPONSE_CACHE_SEMANTIC,
+        semantic_ttl_seconds=DEFAULT_SEMANTIC_CACHE_TTL,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1268,8 +1256,7 @@ async def test_advanced_settings_configures_without_purge(hass: HomeAssistant) -
     mock_cache = MagicMock()
 
     entry = _entry_with_agents(hass, [])
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_RESPONSE_CACHE: mock_cache}
+    build_runtime_data(hass, entry, response_cache=mock_cache)
 
     handler = _make_handler(entry, hass)
 
@@ -1287,7 +1274,12 @@ async def test_advanced_settings_configures_without_purge(hass: HomeAssistant) -
         )
 
     mock_cache.invalidate.assert_not_called()
-    mock_cache.configure.assert_called_once_with(enabled=True, ttl_seconds=60)
+    mock_cache.configure.assert_called_once_with(
+        enabled=True,
+        ttl_seconds=60,
+        semantic=DEFAULT_RESPONSE_CACHE_SEMANTIC,
+        semantic_ttl_seconds=DEFAULT_SEMANTIC_CACHE_TTL,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1301,8 +1293,7 @@ async def test_advanced_settings_ttl_zero_accepted(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
     mock_cache = MagicMock()
     mock_cache.invalidate.return_value = 0
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_RESPONSE_CACHE: mock_cache}
+    build_runtime_data(hass, entry, response_cache=mock_cache)
     handler = _make_handler(entry, hass)
 
     with patch.object(
@@ -1318,11 +1309,16 @@ async def test_advanced_settings_ttl_zero_accepted(hass: HomeAssistant) -> None:
             }
         )
 
-    mock_cache.configure.assert_called_once_with(enabled=True, ttl_seconds=0)
+    mock_cache.configure.assert_called_once_with(
+        enabled=True,
+        ttl_seconds=0,
+        semantic=DEFAULT_RESPONSE_CACHE_SEMANTIC,
+        semantic_ttl_seconds=DEFAULT_SEMANTIC_CACHE_TTL,
+    )
 
 
 # ---------------------------------------------------------------------------
-# Test 46 — advanced_settings: no cache object in hass.data is safe
+# Test 46 — advanced_settings: no runtime data (entry not loaded) is safe
 # ---------------------------------------------------------------------------
 
 
@@ -1944,7 +1940,7 @@ async def test_configure_routing_agent_shows_edit_form_with_extra_fields(
     """configure_routing_agent shows enabled and delete_agent fields when editing."""
     router = {
         "id": "router-1",
-        CONF_AGENT_TYPE: AGENT_TYPE_EXISTING,
+        CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
         CONF_IS_ROUTER: True,
         CONF_AGENT_NAME: "Cloud Router",
         CONF_PRIORITY: PRIORITY_ROUTER,
@@ -2056,7 +2052,7 @@ async def test_configure_routing_agent_valid_add_saves_router(
     assert len(agents) == 1
     router = agents[0]
     assert router[CONF_IS_ROUTER] is True
-    assert router[CONF_AGENT_TYPE] == AGENT_TYPE_EXISTING
+    assert router[CONF_AGENT_TYPE] == AGENT_TYPE_INTEGRATED
     assert router[CONF_AGENT_NAME] == "Cloud Router"
     assert router[CONF_ENTITY_ID] == "conversation.gemini"
     assert router[CONF_AGENT_CACHE_ENABLED] is False
@@ -2072,7 +2068,7 @@ async def test_configure_routing_agent_edit_updates_in_place(hass: HomeAssistant
     """Editing an existing router updates it in place without appending new entry."""
     router = {
         "id": "router-edit-1",
-        CONF_AGENT_TYPE: AGENT_TYPE_EXISTING,
+        CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
         CONF_IS_ROUTER: True,
         CONF_AGENT_NAME: "Old Name",
         CONF_PRIORITY: PRIORITY_ROUTER,
@@ -2130,7 +2126,7 @@ async def test_configure_routing_agent_delete_routes_to_confirm(
     """Setting delete_agent=True in edit mode triggers the confirm_delete_agent step."""
     router = {
         "id": "router-del-1",
-        CONF_AGENT_TYPE: AGENT_TYPE_EXISTING,
+        CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
         CONF_IS_ROUTER: True,
         CONF_AGENT_NAME: "Doomed Router",
         CONF_PRIORITY: PRIORITY_ROUTER,
@@ -2175,7 +2171,7 @@ async def test_route_to_edit_step_router_calls_configure_routing_agent(
     """_route_to_edit_step dispatches to configure_routing_agent for a routing agent."""
     router = {
         "id": "route-router-1",
-        CONF_AGENT_TYPE: AGENT_TYPE_EXISTING,
+        CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
         CONF_IS_ROUTER: True,
         CONF_AGENT_NAME: "Route Test Router",
         CONF_PRIORITY: PRIORITY_ROUTER,
@@ -2210,7 +2206,7 @@ async def test_configure_routing_agent_delete_from_menu_sets_editing_agent(
     to confirm_delete_agent and populates _editing_agent automatically."""
     router = {
         "id": "router-menu-del",
-        CONF_AGENT_TYPE: AGENT_TYPE_EXISTING,
+        CONF_AGENT_TYPE: AGENT_TYPE_INTEGRATED,
         CONF_IS_ROUTER: True,
         CONF_AGENT_NAME: "Main Menu Router",
         CONF_PRIORITY: PRIORITY_ROUTER,
@@ -2251,8 +2247,6 @@ async def test_configure_routing_agent_delete_from_menu_sets_editing_agent(
 # Web Search Agent — Config Flow Tests
 # ===========================================================================
 
-_PATCH_BRAVE_SESSION = "custom_components.neuralbridge.config_flow.aiohttp.ClientSession"
-
 
 def _web_search_agent(agent_id: str = "ws-1", **overrides: Any) -> dict[str, Any]:
     """Return a minimal web search agent config dict."""
@@ -2272,25 +2266,6 @@ def _web_search_agent(agent_id: str = "ws-1", **overrides: Any) -> dict[str, Any
     }
     base.update(overrides)
     return base
-
-
-def _make_brave_session_cm(status: int = 200) -> MagicMock:
-    """Build nested async-context-manager mocks for _validate_brave_api_key."""
-    mock_response = MagicMock()
-    mock_response.status = status
-
-    get_cm = MagicMock()
-    get_cm.__aenter__ = AsyncMock(return_value=mock_response)
-    get_cm.__aexit__ = AsyncMock(return_value=None)
-
-    mock_session = MagicMock()
-    mock_session.get = MagicMock(return_value=get_cm)
-
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    return session_cm
 
 
 # ---------------------------------------------------------------------------
@@ -2462,72 +2437,35 @@ async def test_validate_web_search_connection_brave_delegates_to_validate_key(
 # ---------------------------------------------------------------------------
 
 
-async def test_validate_brave_api_key_http_200_returns_none(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("mock_kwargs", "expected"),
+    [
+        ({"status": 200}, None),
+        ({"status": 401}, "invalid_api_key"),
+        ({"status": 403}, "invalid_api_key"),
+        ({"status": 500}, "search_api_unreachable"),
+        ({"exc": aiohttp.ClientError("timeout")}, "search_api_unreachable"),
+        ({"exc": RuntimeError("unexpected!")}, "unknown"),
+    ],
+    ids=["200", "401", "403", "500", "client_error", "unexpected"],
+)
+async def test_validate_brave_api_key_http(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    mock_kwargs: dict[str, Any],
+    expected: str | None,
 ) -> None:
-    """HTTP 200 from Brave → None (success)."""
+    """Brave Search key validation uses HA's shared session and maps each outcome."""
+    aioclient_mock.get(_BRAVE_SEARCH_URL, **mock_kwargs)
     handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(200)):
-        result = await handler._validate_brave_api_key("valid-key")
-    assert result is None
 
+    result = await handler._validate_brave_api_key("key")
 
-async def test_validate_brave_api_key_http_401_returns_invalid(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 401 from Brave → 'invalid_api_key'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(401)):
-        result = await handler._validate_brave_api_key("bad-key")
-    assert result == "invalid_api_key"
-
-
-async def test_validate_brave_api_key_http_403_returns_invalid(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 403 from Brave → 'invalid_api_key'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(403)):
-        result = await handler._validate_brave_api_key("forbidden-key")
-    assert result == "invalid_api_key"
-
-
-async def test_validate_brave_api_key_http_500_returns_unreachable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Non-200/401/403 status → 'search_api_unreachable'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(500)):
-        result = await handler._validate_brave_api_key("key")
-    assert result == "search_api_unreachable"
-
-
-async def test_validate_brave_api_key_client_error_returns_unreachable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """aiohttp.ClientError → 'search_api_unreachable'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=aiohttp.ClientError("timeout"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(_PATCH_BRAVE_SESSION, return_value=session_cm):
-        result = await handler._validate_brave_api_key("key")
-    assert result == "search_api_unreachable"
-
-
-async def test_validate_brave_api_key_unexpected_exception_returns_unknown(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """An unexpected exception during validation returns 'unknown'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=RuntimeError("unexpected!"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(_PATCH_BRAVE_SESSION, return_value=session_cm):
-        result = await handler._validate_brave_api_key("key")
-    assert result == "unknown"
+    assert result == expected
+    assert aioclient_mock.call_count == 1
+    _method, _url, _data, headers = aioclient_mock.mock_calls[0]
+    assert headers["X-Subscription-Token"] == "key"
 
 
 # ---------------------------------------------------------------------------
@@ -2826,70 +2764,33 @@ async def test_validate_web_search_connection_brave_combined_search_key_fails_re
 # ---------------------------------------------------------------------------
 
 
-async def test_validate_brave_answers_api_key_http_200_returns_none(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("mock_kwargs", "expected"),
+    [
+        ({"status": 200}, None),
+        ({"status": 401}, "invalid_answers_api_key"),
+        ({"status": 403}, "invalid_answers_api_key"),
+        ({"status": 500}, "search_api_unreachable"),
+        ({"exc": aiohttp.ClientError("timeout")}, "search_api_unreachable"),
+        ({"exc": RuntimeError("boom")}, "unknown"),
+    ],
+    ids=["200", "401", "403", "500", "client_error", "unexpected"],
+)
+async def test_validate_brave_answers_api_key_http(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    mock_kwargs: dict[str, Any],
+    expected: str | None,
 ) -> None:
-    """HTTP 200 from Brave Answers → None (success)."""
+    """Brave Answers key validation uses HA's shared session and maps each outcome."""
+    aioclient_mock.get(_BRAVE_ANSWERS_URL, **mock_kwargs)
     handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(200)):
-        result = await handler._validate_brave_answers_api_key("valid-answers-key")
-    assert result is None
 
+    result = await handler._validate_brave_answers_api_key("key")
 
-async def test_validate_brave_answers_api_key_http_401_returns_invalid(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 401 from Brave Answers → 'invalid_answers_api_key'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(401)):
-        result = await handler._validate_brave_answers_api_key("bad-answers-key")
-    assert result == "invalid_answers_api_key"
-
-
-async def test_validate_brave_answers_api_key_http_403_returns_invalid(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """HTTP 403 from Brave Answers → 'invalid_answers_api_key'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(403)):
-        result = await handler._validate_brave_answers_api_key("forbidden-key")
-    assert result == "invalid_answers_api_key"
-
-
-async def test_validate_brave_answers_api_key_http_500_returns_unreachable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Non-200/401/403 Answers status → 'search_api_unreachable'."""
-    handler = _make_handler(mock_config_entry, hass)
-    with patch(_PATCH_BRAVE_SESSION, return_value=_make_brave_session_cm(500)):
-        result = await handler._validate_brave_answers_api_key("key")
-    assert result == "search_api_unreachable"
-
-
-async def test_validate_brave_answers_api_key_client_error_returns_unreachable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """aiohttp.ClientError during Answers validation → 'search_api_unreachable'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=aiohttp.ClientError("timeout"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-    with patch(_PATCH_BRAVE_SESSION, return_value=session_cm):
-        result = await handler._validate_brave_answers_api_key("key")
-    assert result == "search_api_unreachable"
-
-
-async def test_validate_brave_answers_api_key_unexpected_exception_returns_unknown(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Unexpected exception during Answers validation → 'unknown'."""
-    handler = _make_handler(mock_config_entry, hass)
-    session_cm = MagicMock()
-    session_cm.__aenter__ = AsyncMock(side_effect=RuntimeError("boom"))
-    session_cm.__aexit__ = AsyncMock(return_value=None)
-    with patch(_PATCH_BRAVE_SESSION, return_value=session_cm):
-        result = await handler._validate_brave_answers_api_key("key")
-    assert result == "unknown"
+    assert result == expected
+    assert aioclient_mock.call_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -3205,3 +3106,284 @@ async def test_advanced_settings_shows_force_response_language_field(
     schema = result["data_schema"].schema
     keys = [k.schema if hasattr(k, "schema") else k for k in schema]
     assert CONF_FORCE_RESPONSE_LANGUAGE in keys
+
+
+# ---------------------------------------------------------------------------
+# Tests — configure_high_stakes form (Feature 4)
+# ---------------------------------------------------------------------------
+
+
+async def test_configure_high_stakes_shows_form(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """async_step_configure_high_stakes without input shows the settings form."""
+    handler = _make_handler(mock_config_entry, hass)
+    result = await handler.async_step_configure_high_stakes()
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "configure_high_stakes"
+
+
+async def test_configure_high_stakes_saves_settings(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Submitting the form saves all four high-stakes settings."""
+    mock_config_entry.add_to_hass(hass)
+    handler = _make_handler(mock_config_entry, hass)
+
+    with patch.object(
+        handler,
+        "async_create_entry",
+        return_value={"type": FlowResultType.CREATE_ENTRY, "data": {}},
+    ):
+        await handler.async_step_configure_high_stakes(
+            {
+                CONF_HIGH_STAKES_ENABLED: True,
+                CONF_HIGH_STAKES_DOMAINS: ["lock", "alarm_control_panel"],
+                CONF_HIGH_STAKES_SECRET_ENABLED: True,
+                CONF_HIGH_STAKES_SECRET: "opensesame",
+            }
+        )
+
+    assert mock_config_entry.data[CONF_HIGH_STAKES_ENABLED] is True
+    assert mock_config_entry.data[CONF_HIGH_STAKES_DOMAINS] == ["lock", "alarm_control_panel"]
+    assert mock_config_entry.data[CONF_HIGH_STAKES_SECRET_ENABLED] is True
+    assert mock_config_entry.data[CONF_HIGH_STAKES_SECRET] == "opensesame"
+
+
+async def test_configure_high_stakes_defaults_when_empty_input(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Submitting an empty dict uses all defaults."""
+    mock_config_entry.add_to_hass(hass)
+    handler = _make_handler(mock_config_entry, hass)
+
+    with patch.object(
+        handler,
+        "async_create_entry",
+        return_value={"type": FlowResultType.CREATE_ENTRY, "data": {}},
+    ):
+        await handler.async_step_configure_high_stakes({})
+
+    assert mock_config_entry.data[CONF_HIGH_STAKES_ENABLED] is DEFAULT_HIGH_STAKES_ENABLED
+    assert mock_config_entry.data[CONF_HIGH_STAKES_DOMAINS] == DEFAULT_HIGH_STAKES_DOMAINS
+    assert (
+        mock_config_entry.data[CONF_HIGH_STAKES_SECRET_ENABLED]
+        is DEFAULT_HIGH_STAKES_SECRET_ENABLED
+    )
+    assert mock_config_entry.data[CONF_HIGH_STAKES_SECRET] == DEFAULT_HIGH_STAKES_SECRET
+
+
+async def test_configure_high_stakes_saves_disabled(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Submitting with enabled=False saves correctly."""
+    mock_config_entry.add_to_hass(hass)
+    handler = _make_handler(mock_config_entry, hass)
+
+    with patch.object(
+        handler,
+        "async_create_entry",
+        return_value={"type": FlowResultType.CREATE_ENTRY, "data": {}},
+    ):
+        await handler.async_step_configure_high_stakes(
+            {
+                CONF_HIGH_STAKES_ENABLED: False,
+                CONF_HIGH_STAKES_DOMAINS: ["cover"],
+                CONF_HIGH_STAKES_SECRET_ENABLED: False,
+                CONF_HIGH_STAKES_SECRET: "",
+            }
+        )
+
+    assert mock_config_entry.data[CONF_HIGH_STAKES_ENABLED] is False
+    assert mock_config_entry.data[CONF_HIGH_STAKES_DOMAINS] == ["cover"]
+
+
+# ---------------------------------------------------------------------------
+# Tests — run_benchmarks_now live view (Feature 14 — benchmark button)
+# ---------------------------------------------------------------------------
+
+
+def _make_mock_benchmarker(profile: Any = None) -> MagicMock:
+    """Return a MagicMock AgentBenchmarker for benchmark live-view tests."""
+    mock = MagicMock()
+    mock.cancel_pending = MagicMock()
+    mock.ensure_profile = MagicMock()
+    mock.async_run_benchmark = AsyncMock(return_value=None)
+    mock.get_profile = MagicMock(return_value=profile)
+    return mock
+
+
+async def test_run_benchmarks_now_first_visit_shows_form(hass: HomeAssistant) -> None:
+    """First visit (user_input=None) returns a form with step_id='run_benchmarks_now'."""
+    entry = _entry_with_agents(hass, [_ollama_agent()])
+    build_runtime_data(hass, entry, benchmarker=_make_mock_benchmarker())
+    handler = _make_handler(entry, hass)
+
+    # Let the (mocked) benchmark task run to completion instead of discarding the
+    # coroutine, which would leave it never awaited.
+    result = await handler.async_step_run_benchmarks_now()
+    await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "run_benchmarks_now"
+    assert "status_table" in result.get("description_placeholders", {})
+
+
+async def test_run_benchmarks_now_launches_ollama_and_existing(hass: HomeAssistant) -> None:
+    """First visit fires benchmark tasks for Ollama and EXISTING agents."""
+    agents = [_ollama_agent("a1"), _existing_agent("a2"), _local_agent("a3")]
+    entry = _entry_with_agents(hass, agents)
+    mock_bm = _make_mock_benchmarker()
+    build_runtime_data(hass, entry, benchmarker=mock_bm)
+    handler = _make_handler(entry, hass)
+
+    result = await handler.async_step_run_benchmarks_now()
+    await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "run_benchmarks_now"
+    # async_run_benchmark called ONCE per eligible agent (a1=Ollama, a2=EXISTING)
+    assert mock_bm.async_run_benchmark.call_count == 2
+    called_ids = {c.args[0] for c in mock_bm.async_run_benchmark.call_args_list}
+    assert "a1" in called_ids
+    assert "a2" in called_ids
+    assert "a3" not in called_ids  # LOCAL_HA must be skipped
+    assert mock_bm.async_run_benchmark.await_count == 2
+
+
+async def test_run_benchmarks_now_skips_web_search(hass: HomeAssistant) -> None:
+    """First visit skips WEB_SEARCH agents — benchmarks are meaningless for them."""
+    ws = _web_search_agent("ws1")
+    entry = _entry_with_agents(hass, [ws])
+    mock_bm = _make_mock_benchmarker()
+    build_runtime_data(hass, entry, benchmarker=mock_bm)
+    handler = _make_handler(entry, hass)
+
+    await handler.async_step_run_benchmarks_now()
+
+    mock_bm.async_run_benchmark.assert_not_called()
+
+
+async def test_run_benchmarks_now_refresh_does_not_relaunch(hass: HomeAssistant) -> None:
+    """Submitting the form (user_input is not None) must NOT fire new benchmark tasks."""
+    entry = _entry_with_agents(hass, [_ollama_agent()])
+    mock_bm = _make_mock_benchmarker()
+    build_runtime_data(hass, entry, benchmarker=mock_bm)
+    handler = _make_handler(entry, hass)
+
+    result = await handler.async_step_run_benchmarks_now({"back_to_menu": False})
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "run_benchmarks_now"
+    mock_bm.async_run_benchmark.assert_not_called()
+
+
+async def test_run_benchmarks_now_back_to_menu(hass: HomeAssistant) -> None:
+    """Submitting with back_to_menu=True returns to the init menu."""
+    entry = _entry_with_agents(hass, [])
+    build_runtime_data(hass, entry, benchmarker=_make_mock_benchmarker())
+    handler = _make_handler(entry, hass)
+
+    result = await handler.async_step_run_benchmarks_now({"back_to_menu": True})
+
+    assert result["type"] == FlowResultType.MENU
+    assert result["step_id"] == "init"
+
+
+async def test_run_benchmarks_now_no_benchmarker(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """When the entry has no runtime data the step still returns a form gracefully."""
+    mock_config_entry.add_to_hass(hass)
+    handler = _make_handler(mock_config_entry, hass)
+
+    # No runtime data on the entry at all
+    result = await handler.async_step_run_benchmarks_now()
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "run_benchmarks_now"
+    placeholders = result.get("description_placeholders", {})
+    assert "status_table" in placeholders
+    assert "unavailable" in placeholders["status_table"].lower()
+
+
+# ---------------------------------------------------------------------------
+# Tests — _build_benchmark_status_table unit tests
+# ---------------------------------------------------------------------------
+
+
+def test_build_status_table_none_benchmarker() -> None:
+    """None benchmarker returns the 'unavailable' fallback string."""
+    table = NeuralBridgeOptionsFlowHandler._build_benchmark_status_table(None, [])
+    assert "unavailable" in table.lower()
+
+
+def test_build_status_table_empty_agents() -> None:
+    """Empty agent list returns the 'no agents' fallback string."""
+    mock_bm = _make_mock_benchmarker()
+    table = NeuralBridgeOptionsFlowHandler._build_benchmark_status_table(mock_bm, [])
+    assert "no agents" in table.lower()
+
+
+def test_build_status_table_complete_profile() -> None:
+    """A COMPLETE profile shows ✅, score, and latency."""
+    agent = _ollama_agent("a1")
+
+    profile = MagicMock(spec=BenchmarkProfile)
+    profile.status = BenchmarkStatus.COMPLETE
+    profile.capability_score = 18
+    profile.median_latency_ms = 450.5
+
+    mock_bm = _make_mock_benchmarker(profile=profile)
+    table = NeuralBridgeOptionsFlowHandler._build_benchmark_status_table(mock_bm, [agent])
+
+    assert "✅" in table
+    assert "Complete" in table
+    assert "18/27" in table
+    assert "450 ms" in table
+
+
+def test_build_status_table_running_profile() -> None:
+    """A RUNNING profile shows ⚙️ and dashes (no score/latency yet)."""
+    agent = _ollama_agent("a1")
+
+    profile = MagicMock(spec=BenchmarkProfile)
+    profile.status = BenchmarkStatus.RUNNING
+    profile.capability_score = None
+    profile.median_latency_ms = None
+
+    mock_bm = _make_mock_benchmarker(profile=profile)
+    table = NeuralBridgeOptionsFlowHandler._build_benchmark_status_table(mock_bm, [agent])
+
+    assert "⚙" in table
+    assert "Running" in table
+    # No numeric score should appear
+    assert "/27" not in table
+
+
+def test_build_status_table_skippable_agents() -> None:
+    """LOCAL_HA and WEB_SEARCH agents always show the ⏭️ skipped row."""
+    local = _local_agent("l1")
+    ws = _web_search_agent("ws1")
+    mock_bm = _make_mock_benchmarker()
+
+    table = NeuralBridgeOptionsFlowHandler._build_benchmark_status_table(mock_bm, [local, ws])
+
+    assert table.count("⏭") == 2
+    mock_bm.get_profile.assert_not_called()
+
+
+def test_build_status_table_failed_profile() -> None:
+    """A FAILED profile shows ❌ and no score."""
+    agent = _ollama_agent("a1")
+
+    profile = MagicMock(spec=BenchmarkProfile)
+    profile.status = BenchmarkStatus.FAILED
+    profile.capability_score = None
+    profile.median_latency_ms = None
+
+    mock_bm = _make_mock_benchmarker(profile=profile)
+    table = NeuralBridgeOptionsFlowHandler._build_benchmark_status_table(mock_bm, [agent])
+
+    assert "❌" in table
+    assert "Failed" in table
