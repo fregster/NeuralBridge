@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+import math
+from typing import Any, TypeGuard
 
 from .const import (
     AGENT_TYPE_LOCAL_HA,
@@ -194,6 +195,18 @@ class RouterDecision:
         )
 
 
+def _is_valid_complexity(value: object) -> TypeGuard[int | float]:
+    """Return True when *value* is a usable router complexity score.
+
+    JSON booleans are rejected (``bool`` is an ``int`` subclass, so ``false`` would
+    otherwise read as the block signal 0), as are ``NaN`` and the infinities, which
+    ``json.loads`` accepts but ``int()`` cannot convert.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return not (isinstance(value, float) and not math.isfinite(value))
+
+
 def _parse_router_response(raw: str) -> RouterDecision | None:
     """Parse a JSON router-agent response into a RouterDecision.
 
@@ -214,7 +227,9 @@ def _parse_router_response(raw: str) -> RouterDecision | None:
     # Strip markdown code fences (```json ... ``` or ``` ... ```)
     text = raw.strip()
     if text.startswith("```"):
-        lines = text.splitlines()
+        # Split on "\n" only: splitlines() also breaks on U+0085, U+2028 etc., and
+        # rejoining with "\n" would put raw newlines inside JSON strings.
+        lines = text.split("\n")
         # Remove opening fence
         lines = lines[1:]
         # Remove closing fence if present
@@ -241,7 +256,7 @@ def _parse_router_response(raw: str) -> RouterDecision | None:
         return None  # pragma: no cover
 
     raw_complexity = data.get(ROUTER_RESPONSE_KEY_COMPLEXITY)
-    if not isinstance(raw_complexity, (int, float)) or ROUTER_RESPONSE_KEY_LOCAL_HA not in data:
+    if not _is_valid_complexity(raw_complexity) or ROUTER_RESPONSE_KEY_LOCAL_HA not in data:
         _LOGGER.debug("Router response missing required 'complexity' or 'local_ha' field")
         return None
 
@@ -259,13 +274,15 @@ def _parse_router_response(raw: str) -> RouterDecision | None:
 
     # Extract optional intent_hint (Feature 8); accept only known values
     raw_hint = data.get(ROUTER_RESPONSE_KEY_INTENT_HINT)
-    intent_hint: str | None = str(raw_hint) if raw_hint in VALID_INTENT_HINTS else None
+    intent_hint: str | None = (
+        raw_hint if isinstance(raw_hint, str) and raw_hint in VALID_INTENT_HINTS else None
+    )
 
     # Extract optional confidence (Feature 14b); default to "high" when absent or invalid
     raw_confidence = data.get(ROUTER_RESPONSE_KEY_CONFIDENCE, ROUTER_CONFIDENCE_HIGH)
     confidence: str = (
-        str(raw_confidence)
-        if raw_confidence in VALID_ROUTER_CONFIDENCE_VALUES
+        raw_confidence
+        if isinstance(raw_confidence, str) and raw_confidence in VALID_ROUTER_CONFIDENCE_VALUES
         else ROUTER_CONFIDENCE_HIGH
     )
 
@@ -404,9 +421,13 @@ def _apply_router_decision(
         _LOGGER.debug(
             "No general-purpose agents available after web-search exclusion; excluding LOCAL_HA only"
         )
-    result_agents = non_routing or [
-        a for a in eligible if a.get(CONF_AGENT_TYPE) != AGENT_TYPE_LOCAL_HA
-    ]
+    # Last resort (only LOCAL_HA agents are configured): keep them rather than return an
+    # empty pipeline, which would answer every general query with the fallback message.
+    result_agents = (
+        non_routing
+        or [a for a in eligible if a.get(CONF_AGENT_TYPE) != AGENT_TYPE_LOCAL_HA]
+        or eligible
+    )
 
     # ---- Phase 4: honour router's suggested agent order (Feature 14d) ----
     if decision.suggested_agent_order:

@@ -178,6 +178,9 @@ addopts = [
 filterwarnings = [
     "error",
 ]
+markers = [
+    "hypothesis: property-based tests (Hypothesis); profile chosen by HYPOTHESIS_PROFILE",
+]
 # A hang in async code must fail fast instead of stalling CI. Long runs pass --timeout=0.
 timeout = 30
 

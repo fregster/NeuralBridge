@@ -97,6 +97,9 @@ _LANG_CODE_TO_NAME: dict[str, str] = {
 }
 
 _SENTENCE_END_RE: re.Pattern[str] = re.compile(r"([.?!])\s+")
+_HA_TOKEN_RE: re.Pattern[str] = re.compile(
+    r"\{(ha_location_name|ha_timezone|ha_unit_temperature|ha_sensor_states)\}"
+)
 
 
 def get_language_name(language_code: str) -> str:
@@ -255,15 +258,16 @@ class PromptBuilder:
         temperature_unit: str = (
             unit_temp.value if unit_temp is not None and hasattr(unit_temp, "value") else ""
         )
-        result = (
-            prompt.replace("{ha_location_name}", cfg.location_name or "")
-            .replace("{ha_timezone}", cfg.time_zone or "")
-            .replace("{ha_unit_temperature}", temperature_unit)
-        )
-        if "{ha_sensor_states}" in result:
-            sensor_block = self._entity_context_cache.get_sensor_values(self._hass)
-            result = result.replace("{ha_sensor_states}", sensor_block)
-        return result
+        values = {
+            "ha_location_name": cfg.location_name or "",
+            "ha_timezone": cfg.time_zone or "",
+            "ha_unit_temperature": temperature_unit,
+        }
+        if "{ha_sensor_states}" in prompt:
+            values["ha_sensor_states"] = self._entity_context_cache.get_sensor_values(self._hass)
+        # One pass over the template, so a substituted value (e.g. a location name that
+        # contains "{ha_sensor_states}") is never expanded as a token itself.
+        return _HA_TOKEN_RE.sub(lambda m: values[m.group(1)], prompt)
 
     def build_system_prompt(
         self,

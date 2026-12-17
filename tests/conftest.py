@@ -6,6 +6,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.neuralbridge.const import CONF_AGENTS, DOMAIN
+from tests import hypothesis_profiles  # noqa: F401  (registers and loads Hypothesis profiles)
 
 
 @pytest.fixture
