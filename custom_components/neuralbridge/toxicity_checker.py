@@ -142,8 +142,9 @@ class ToxicityChecker:
     async def check(self, text: str) -> GuardRailResult:
         """Run stages 2 and 3 of the guard rail pipeline.
 
-        Stage 2: better-profanity word-list (synchronous call; only when
-        ``_profanity_available``).
+        Stage 2: better-profanity word-list in thread executor (only when
+        ``_profanity_available``, which :meth:`async_initialize` sets after
+        loading the word list in the executor).
         Stage 3: detoxify ML model in thread executor (only when opt-in and
         ``_detoxify_available``).
 
@@ -157,7 +158,10 @@ class ToxicityChecker:
         best = GuardRailResult(is_safe=True, confidence=0.5)
 
         if self._profanity_available:
-            profanity_result = self._check_with_profanity(text)
+            # contains_profanity() is pure-Python and CPU-heavy (tens to hundreds
+            # of ms for a typical LLM reply), so it must not run on the event loop.
+            loop = asyncio.get_running_loop()
+            profanity_result = await loop.run_in_executor(None, self._check_with_profanity, text)
             if profanity_result.confidence > best.confidence:
                 best = profanity_result
             if best.confidence >= _CONFIDENCE_EARLY_EXIT:

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.neuralbridge.agent_benchmark import (
     AgentBenchmarker,
@@ -823,28 +824,22 @@ def test_benchmark_status_values() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_remove_profile_closes_existing_client(hass: HomeAssistant) -> None:
-    """remove_profile schedules client.close() when a client exists."""
+async def test_remove_profile_drops_existing_client(hass: HomeAssistant) -> None:
+    """remove_profile drops the cached client; HA's shared session stays open."""
     benchmarker = AgentBenchmarker(hass)
     config = _ollama_agent_config()
     benchmarker.ensure_profile(config)
     # Create an Ollama client by calling _get_ollama_client directly
-    benchmarker._get_ollama_client("agent-1", config)
-    assert "agent-1" in benchmarker._ollama_clients
+    client = benchmarker._get_ollama_client("agent-1", config)
+    assert client is not None
+    assert client._session is async_get_clientsession(hass)
 
-    closed_calls: list[object] = []
-
-    original_create_task = hass.async_create_task
-
-    def _capture_task(coro):
-        closed_calls.append(coro)
-        return original_create_task(coro)
-
-    with patch.object(hass, "async_create_task", side_effect=_capture_task):
+    with patch.object(hass, "async_create_task") as create_task:
         benchmarker.remove_profile("agent-1")
 
-    assert len(closed_calls) == 1
+    create_task.assert_not_called()
     assert "agent-1" not in benchmarker._ollama_clients
+    assert not async_get_clientsession(hass).closed
 
 
 # ---------------------------------------------------------------------------

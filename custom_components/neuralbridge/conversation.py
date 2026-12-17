@@ -544,10 +544,10 @@ class NeuralBridgeAgent(ConversationEntity):
         return ConversationResult(response=response, conversation_id=conversation_id)
 
     async def async_will_remove_from_hass(self) -> None:
-        """Clean up resources when entity is removed from Home Assistant."""
-        for client in self._ollama_clients.values():
-            await client.close()
+        """Drop cached HTTP clients when the entity is removed from Home Assistant.
+
+        The clients share Home Assistant's aiohttp session, which HA owns and
+        closes itself, so there is nothing to close here.
+        """
         self._ollama_clients.clear()
-        for web_client in self._web_search_clients.values():
-            await web_client.close()
         self._web_search_clients.clear()

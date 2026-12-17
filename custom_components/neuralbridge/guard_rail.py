@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from homeassistant.components.conversation import ConversationResult
 
@@ -22,6 +22,9 @@ from .pending_cache import PendingCache
 # to avoid circular import (they import GuardRailResult from guard_rail_types).
 from .ai_safety_checker import AISafetyChecker  # noqa: E402
 from .toxicity_checker import ToxicityChecker  # noqa: E402
+
+if TYPE_CHECKING:
+    import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -94,6 +97,7 @@ class GuardRailChecker:
 
     def __init__(
         self,
+        session: aiohttp.ClientSession,
         rules: dict[str, list[str]] | None = None,
         ai_threshold: float = 0.7,
         use_detoxify: bool = False,
@@ -102,6 +106,8 @@ class GuardRailChecker:
         """Initialise the guard rail checker.
 
         Args:
+            session: Shared HTTP session (Home Assistant's ``async_get_clientsession``)
+                for the stage-4 Ollama call.  Never closed by the checker.
             rules: Custom rule patterns by category.
             ai_threshold: Confidence threshold below which Ollama AI is consulted.
             use_detoxify: Whether to enable the detoxify ML model (stage 3).
@@ -113,7 +119,7 @@ class GuardRailChecker:
             use_detoxify=use_detoxify,
             detoxify_threshold=detoxify_threshold,
         )
-        self._ai_checker = AISafetyChecker(ai_threshold=ai_threshold)
+        self._ai_checker = AISafetyChecker(session, ai_threshold=ai_threshold)
 
     # ── Sub-checker state proxies ───────────────────────────────────────────
 
@@ -209,9 +215,11 @@ class GuardRailChecker:
         if rule_result.confidence >= _HIGH_CONFIDENCE:
             return rule_result
 
-        # Stage 2: better-profanity word-list
+        # Stage 2: better-profanity word-list.  contains_profanity() is pure-Python
+        # and CPU-heavy (tens to hundreds of ms per reply), so run it off the loop.
         if self._profanity_available:
-            profanity_result = self._check_with_profanity(text)
+            loop = asyncio.get_running_loop()
+            profanity_result = await loop.run_in_executor(None, self._check_with_profanity, text)
             if profanity_result.confidence >= _HIGH_CONFIDENCE:
                 return profanity_result
 

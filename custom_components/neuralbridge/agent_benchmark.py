@@ -245,16 +245,15 @@ class AgentBenchmarker(AsyncPersistentStore[dict[str, Any]]):
     def remove_profile(self, agent_id: str) -> None:
         """Remove the stored profile for *agent_id*.
 
-        Also cancels any pending warm-up task and closes the Ollama client.
+        Also cancels any pending warm-up task and drops the cached Ollama client
+        (its HTTP session is Home Assistant's shared one, so nothing is closed).
 
         Args:
             agent_id: The unique agent identifier.
         """
         self.cancel_pending(agent_id)
         self._profiles.pop(agent_id, None)
-        client = self._ollama_clients.pop(agent_id, None)
-        if client is not None:
-            self._hass.async_create_task(client.close())
+        self._ollama_clients.pop(agent_id, None)
 
     def get_profile(self, agent_id: str) -> BenchmarkProfile | None:
         """Return the profile for *agent_id*, or ``None`` if not found.

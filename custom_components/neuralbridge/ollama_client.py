@@ -12,6 +12,9 @@ import aiohttp
 _LOGGER = logging.getLogger(__name__)
 _HTTP_OK = 200
 _DEFAULT_MAX_CONCURRENT = 4
+# Identifies NeuralBridge traffic in Ollama server logs (sent per request because
+# the shared Home Assistant session carries HA's own default headers).
+_HEADERS = {"User-Agent": "NeuralBridge/1.0"}
 
 
 @dataclass
@@ -73,30 +76,28 @@ class OllamaClient:
 
     def __init__(
         self,
+        session: aiohttp.ClientSession,
         base_url: str,
         model: str,
         timeout: int = 30,
         max_concurrent: int = _DEFAULT_MAX_CONCURRENT,
     ) -> None:
-        """Initialize the Ollama client."""
+        """Initialize the Ollama client.
+
+        Args:
+            session: Shared HTTP session, normally Home Assistant's
+                ``async_get_clientsession(hass)``.  The client never closes it:
+                the owner of the session manages its lifetime.
+            base_url: Ollama server base URL.
+            model: Model name to use for requests.
+            timeout: Per-request timeout in seconds.
+            max_concurrent: Maximum number of parallel generate/chat requests.
+        """
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
-        self._session: aiohttp.ClientSession | None = None
+        self._session = session
         self._semaphore = asyncio.Semaphore(max_concurrent)
-
-    def _get_session(self) -> aiohttp.ClientSession:
-        """Return the shared HTTP session, creating it lazily if needed.
-
-        A single session is reused across all API calls to benefit from
-        HTTP keep-alive.  The ``User-Agent`` header identifies NeuralBridge
-        traffic in Ollama server logs.
-        """
-        if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(
-                headers={"User-Agent": "NeuralBridge/1.0"},
-            )
-        return self._session
 
     async def _get_json(self, path: str) -> dict[str, Any] | None:
         """Perform a GET request to *path* and return the parsed JSON body.
@@ -110,9 +111,9 @@ class OllamaClient:
             Parsed JSON dict on HTTP 200, otherwise ``None``.
         """
         try:
-            session = self._get_session()
+            session = self._session
             async with asyncio.timeout(self.timeout):
-                async with session.get(f"{self.base_url}{path}") as response:
+                async with session.get(f"{self.base_url}{path}", headers=_HEADERS) as response:
                     if response.status == _HTTP_OK:
                         return await response.json()  # type: ignore[no-any-return]
                     _LOGGER.error("Ollama %s returned status %d", path, response.status)
@@ -147,12 +148,13 @@ class OllamaClient:
                 if context:
                     payload["context"] = context
 
-                session = self._get_session()
+                session = self._session
 
                 async with asyncio.timeout(self.timeout):
                     async with session.post(
                         f"{self.base_url}/api/generate",
                         json=payload,
+                        headers=_HEADERS,
                     ) as response:
                         if response.status == _HTTP_OK:
                             data = await response.json()
@@ -205,12 +207,13 @@ class OllamaClient:
                 if context:
                     payload["context"] = context
 
-                session = self._get_session()
+                session = self._session
 
                 async with asyncio.timeout(self.timeout):
                     async with session.post(
                         f"{self.base_url}/api/chat",
                         json=payload,
+                        headers=_HEADERS,
                     ) as response:
                         if response.status == _HTTP_OK:
                             data = await response.json()
@@ -252,12 +255,13 @@ class OllamaClient:
             on connection error or non-200 status.
         """
         try:
-            session = self._get_session()
+            session = self._session
 
             async with asyncio.timeout(self.timeout):
                 async with session.post(
                     f"{self.base_url}/api/show",
                     json={"name": self.model},
+                    headers=_HEADERS,
                 ) as response:
                     if response.status == _HTTP_OK:
                         return await response.json()  # type: ignore[no-any-return]
@@ -305,9 +309,3 @@ class OllamaClient:
             return None
         version = data.get("version")
         return str(version) if version is not None else None
-
-    async def close(self) -> None:
-        """Close the client session."""
-        if self._session:
-            await self._session.close()
-            self._session = None

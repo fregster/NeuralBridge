@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
 from .const import (
     CONF_AGENT_NAME,
     CONF_GUARD_RAIL_ACTION,
@@ -128,6 +130,7 @@ class GuardRailActionHandler:
                 CONF_GUARD_RAIL_DETOXIFY_THRESHOLD, DEFAULT_GUARD_RAIL_DETOXIFY_THRESHOLD
             )
             self._agent._guard_rail_checker = GuardRailChecker(
+                async_get_clientsession(self._agent.hass),
                 rules=current_rules,
                 ai_threshold=ai_threshold,
                 use_detoxify=use_detoxify,
