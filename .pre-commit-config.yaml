@@ -30,7 +30,7 @@ repos:
   # Block secrets (API keys, tokens) before they reach git history. Keep the version in
   # step with GITLEAKS_VERSION in .github/workflows/ci.yml.
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.0
+    rev: v8.30.1
     hooks:
       - id: gitleaks
 
