@@ -19,6 +19,7 @@ from ..const import (
     CONF_TIMEOUT,
     DEFAULT_ROUTER_TIMEOUT,
 )
+from ..conversation_response import is_error_response
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -89,6 +90,10 @@ class IntegratedRouterBackend:
             _LOGGER.error("Error calling routing agent %s: %s", entity_id, err)
             return None
 
+        if is_error_response(response):
+            # Never log the error text: HA's error speech can echo the prompt.
+            _LOGGER.warning("Routing agent %s returned an error response", entity_id)
+            return None
         return self._extract_speech_from_response(response)
 
     @staticmethod

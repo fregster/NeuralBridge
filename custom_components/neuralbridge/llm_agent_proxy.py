@@ -61,6 +61,7 @@ from .const import (
     DEFAULT_TIMEOUT,
     VERBOSITY_BRIEF,
 )
+from .conversation_response import response_speech, usable_response_section
 from .prompt_builder import PromptBuilder, truncate_to_first_sentence
 from .prompt_builder import get_language_name as get_language_name  # noqa: PLC0414
 
@@ -482,11 +483,10 @@ class LLMAgentProxy:
 
         if response is None:
             return None
-        if not response or "response" not in response:
-            _LOGGER.error("Agent '%s' returned unexpected response shape", entity_id)
+        error_level = logging.DEBUG if agent_type == AGENT_TYPE_LOCAL_HA else logging.WARNING
+        response_section = usable_response_section(response, entity_id, error_level)
+        if response_section is None:
             return None
-
-        response_section: Any = response["response"]
 
         # Assist-mode filter: LOCAL_HA agents with assist_mode=True only accept
         # action_done responses — any other type falls through to the next agent.
@@ -502,7 +502,7 @@ class LLMAgentProxy:
                 )
                 return None
 
-        speech_text = str(response_section.get("speech", {}).get("plain", {}).get("speech", ""))
+        speech_text = response_speech(response_section)
         if not speech_text:
             return None
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.neuralbridge.languages_loader import get_string
@@ -63,15 +62,6 @@ async def test_all_agents_failing_returns_fallback_speech(
     assert speech(result) == get_string("en", "responses", "fallback")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "HA bug exposed by the real tier: HA turns a HomeAssistantError raised by a "
-        "conversation agent into an error IntentResponse whose speech is the error "
-        "message. NeuralBridge accepts it as an answer instead of failing over "
-        "(llm_agent_proxy._process_integrated does not check response_type == 'error')."
-    ),
-)
 async def test_failover_on_agent_error_response(
     hass: HomeAssistant,
     add_fake_llms: Callable[..., Awaitable[Any]],
