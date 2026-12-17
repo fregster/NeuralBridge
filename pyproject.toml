@@ -1,7 +1,7 @@
 [project]
 name = "neuralbridge"
 # Keep in step with custom_components/neuralbridge/manifest.json "version".
-version = "0.1.0"
+version = "0.2.0b1"
 description = "Priority-based multi-agent AI router for the Home Assistant Assist pipeline"
 readme = "README.md"
 requires-python = ">=3.14.2,<3.15"
