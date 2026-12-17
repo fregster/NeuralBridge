@@ -120,6 +120,7 @@ responses:
   high_stakes_cancelled: "Aktion abgebrochen."
   reroute_web_search: "Einen Moment, ich suche das im Internet. "
   reroute_agent: "Ich versuche es auf einem anderen Weg. "
+  compound_truncated: "Ich habe nur die ersten {count} Befehle ausgeführt. Bitte nenne die übrigen einzeln."
 
 # ── Language settings step ────────────────────────────────────────────────────
 language_settings:

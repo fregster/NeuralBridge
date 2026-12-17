@@ -26,7 +26,6 @@ from .const import (
     CANNOT_ANSWER_SENTINEL,
     CONF_AGENT_NAME,
     CONF_AGENT_TYPE,
-    MAX_COMPOUND_FRAGMENTS,
     ROUTER_CONFIDENCE_HIGH,
     ROUTING_STRATEGY_DEFAULT,
 )
@@ -222,10 +221,10 @@ def _split_compound_input(text: str) -> list[str]:
     """Split a compound voice command into individual fragment strings.
 
     Splits on natural conjunctions used in multi-command voice requests
-    ("and then", "and", "then", "also", "after that").  Returns a list of
-    up to MAX_COMPOUND_FRAGMENTS fragments.  If the text does not contain
-    any of those conjunctions, returns a single-element list with the
-    original text.
+    ("and then", "and", "then", "also", "after that").  Returns every
+    fragment; the FragmentProcessor applies (and reports) the
+    MAX_COMPOUND_FRAGMENTS cap.  If the text does not contain any of those
+    conjunctions, returns a single-element list with the original text.
 
     Args:
         text: Raw user input text.
@@ -237,7 +236,7 @@ def _split_compound_input(text: str) -> list[str]:
     fragments = [p.strip() for p in parts if p.strip()]
     if len(fragments) <= 1:
         return [text.strip()]
-    return fragments[:MAX_COMPOUND_FRAGMENTS]
+    return fragments
 
 
 # ---------------------------------------------------------------------------

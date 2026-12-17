@@ -10,7 +10,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from custom_components.neuralbridge.const import CANNOT_ANSWER_SENTINEL, MAX_COMPOUND_FRAGMENTS
+from custom_components.neuralbridge.const import CANNOT_ANSWER_SENTINEL
 from custom_components.neuralbridge.router_utils import (
     _REFUSAL_MAX_LEN,
     _deterministic_classify,
@@ -52,7 +52,7 @@ _command_like = st.lists(_words, max_size=12).map(" ".join) | st.text()
 @example(" and ")
 def test_split_compound_input_shape(text: str) -> None:
     fragments = _split_compound_input(text)
-    assert 1 <= len(fragments) <= MAX_COMPOUND_FRAGMENTS
+    assert len(fragments) >= 1
     if len(fragments) == 1:
         assert fragments == [text.strip()]
     else:

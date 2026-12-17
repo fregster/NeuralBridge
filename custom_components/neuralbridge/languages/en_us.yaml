@@ -122,6 +122,7 @@ responses:
   high_stakes_cancelled: "Action cancelled."
   reroute_web_search: "Let me check the web for that. "
   reroute_agent: "Let me try a different approach. "
+  compound_truncated: "I only handled the first {count} commands. Please ask for the rest separately."
 
 # ── Language settings step ────────────────────────────────────────────────────
 language_settings:
