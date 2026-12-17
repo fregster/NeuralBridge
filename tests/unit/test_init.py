@@ -158,6 +158,32 @@ async def test_setup_entry_schedules_benchmark_when_re_benchmark_on_save(
     assert "bench-agent-1" in scheduled_ids
 
 
+async def test_setup_entry_skips_benchmark_when_profile_is_current(
+    hass: HomeAssistant,
+) -> None:
+    """No benchmark is scheduled for an agent whose profile does not ask for one."""
+    agent_cfg = {"id": "done-agent", CONF_AGENT_TYPE: "ollama", CONF_AGENT_NAME: "Done"}
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_AGENTS: [agent_cfg]})
+    original_ensure = AgentBenchmarker.ensure_profile
+
+    def fake_ensure(self: AgentBenchmarker, cfg: dict) -> object:  # type: ignore[misc]
+        profile = original_ensure(self, cfg)
+        profile.re_benchmark_on_save = False
+        return profile
+
+    schedule = AsyncMock()
+    with (
+        patch(_SETUP_PATCH, return_value=None),
+        patch.object(AgentBenchmarker, "ensure_profile", fake_ensure),
+        patch.object(AgentBenchmarker, "async_schedule_benchmark", schedule),
+    ):
+        entry.add_to_hass(hass)
+        assert await async_setup_entry(hass, entry)
+
+    schedule.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
 # __init__.py line 110 — continue when agent_id is empty
 # ---------------------------------------------------------------------------
 

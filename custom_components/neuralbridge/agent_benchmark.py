@@ -70,6 +70,10 @@ from .ollama_client import OllamaClient, OllamaResponse  # noqa: TC001
 from .persistent_store import AsyncPersistentStore
 
 if TYPE_CHECKING:
+    import asyncio
+    from collections.abc import Coroutine
+
+    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
@@ -130,6 +134,7 @@ class AgentBenchmarker(AsyncPersistentStore[dict[str, Any]]):
         warm_up_delay_seconds: int = 60,
         debug_probes: bool = False,
         inter_probe_delay_seconds: int = 0,
+        config_entry: "ConfigEntry | None" = None,
     ) -> None:
         """Initialise the benchmarker.
 
@@ -146,9 +151,13 @@ class AgentBenchmarker(AsyncPersistentStore[dict[str, Any]]):
                                         Defaults to 0 (no delay) when not configured via HA;
                                         :mod:`.__init__` passes the configured value (default
                                         ``DEFAULT_BENCHMARK_INTER_PROBE_DELAY``) in production.
+            config_entry:               The owning config entry.  When given, every background
+                                        task is tied to it, so unloading the entry cancels
+                                        in-flight benchmarks.
         """
         super().__init__(hass, BENCHMARK_STORAGE_KEY, BENCHMARK_STORAGE_VERSION)
         self._hass = hass
+        self._config_entry = config_entry
         self._profiles: dict[str, BenchmarkProfile] = {}
         self._ollama_clients: dict[str, OllamaClient] = {}
         self._probe_runner = BenchmarkProbeRunner(
@@ -164,7 +173,24 @@ class AgentBenchmarker(AsyncPersistentStore[dict[str, Any]]):
             run_benchmark_fn=lambda aid, cfg: self.async_run_benchmark(aid, cfg),  # noqa: PLW0108
             warm_up_delay_seconds=warm_up_delay_seconds,
             host_classifier=self._host_classifier,
+            start_task=self._create_background_task,
         )
+
+    def _create_background_task(
+        self, coro: Coroutine[Any, Any, None], name: str
+    ) -> asyncio.Task[None]:
+        """Start *coro* as a background task, tied to the config entry when known.
+
+        Args:
+            coro: The coroutine to run.
+            name: Task name (shown in HA task debugging).
+
+        Returns:
+            The started task.
+        """
+        if self._config_entry is not None:
+            return self._config_entry.async_create_background_task(self._hass, coro, name)
+        return self._hass.async_create_background_task(coro, name)
 
     # ------------------------------------------------------------------
     # Backward-compat property — tests access _pending_tasks directly
@@ -254,7 +280,7 @@ class AgentBenchmarker(AsyncPersistentStore[dict[str, Any]]):
         self._profiles.pop(agent_id, None)
         client = self._ollama_clients.pop(agent_id, None)
         if client is not None:
-            self._hass.async_create_task(client.close())
+            self._create_background_task(client.close(), f"neuralbridge close client {agent_id}")
 
     def get_profile(self, agent_id: str) -> BenchmarkProfile | None:
         """Return the profile for *agent_id*, or ``None`` if not found.

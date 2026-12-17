@@ -832,18 +832,13 @@ async def test_remove_profile_closes_existing_client(hass: HomeAssistant) -> Non
     benchmarker._get_ollama_client("agent-1", config)
     assert "agent-1" in benchmarker._ollama_clients
 
-    closed_calls: list[object] = []
+    close = AsyncMock()
+    benchmarker._ollama_clients["agent-1"].close = close  # type: ignore[method-assign]
 
-    original_create_task = hass.async_create_task
+    benchmarker.remove_profile("agent-1")
+    await hass.async_block_till_done(wait_background_tasks=True)
 
-    def _capture_task(coro):
-        closed_calls.append(coro)
-        return original_create_task(coro)
-
-    with patch.object(hass, "async_create_task", side_effect=_capture_task):
-        benchmarker.remove_profile("agent-1")
-
-    assert len(closed_calls) == 1
+    close.assert_awaited_once()
     assert "agent-1" not in benchmarker._ollama_clients
 
 

@@ -13,7 +13,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Coroutine
 
     from homeassistant.core import HomeAssistant
 
@@ -21,9 +21,11 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+type TaskStarter = Callable[[Coroutine[Any, Any, None], str], asyncio.Task[None]]
+
 
 class BenchmarkScheduler:
-    """Schedules benchmark warm-up and probe tasks as background asyncio tasks.
+    """Schedules benchmark warm-up and probe tasks as background tasks.
 
     Owns the ``_pending_tasks`` dict; callers access it via
     :attr:`~.agent_benchmark.AgentBenchmarker._pending_tasks` which is exposed
@@ -39,6 +41,7 @@ class BenchmarkScheduler:
         run_benchmark_fn: Callable[[str, dict[str, Any]], Awaitable[None]],
         warm_up_delay_seconds: int = 60,
         host_classifier: "BenchmarkHostClassifier | None" = None,
+        start_task: TaskStarter | None = None,
     ) -> None:
         """Initialise the scheduler.
 
@@ -52,11 +55,17 @@ class BenchmarkScheduler:
                                    each benchmark run acquires the per-host
                                    semaphore before executing so that agents on
                                    the same physical host run in series.
+            start_task:            Callable ``(coroutine, name) -> Task`` that starts a
+                                   background task.  The integration passes the
+                                   config entry's ``async_create_background_task`` so
+                                   unloading the entry cancels the task.  Defaults to
+                                   ``hass.async_create_background_task``.
         """
         self._hass = hass
         self._run_benchmark_fn = run_benchmark_fn
         self._warm_up_delay_seconds = warm_up_delay_seconds
         self._host_classifier = host_classifier
+        self._start_task: TaskStarter = start_task or hass.async_create_background_task
         self._pending_tasks: dict[str, asyncio.Task[None]] = {}
 
     async def async_schedule_benchmark(self, agent_id: str, agent_config: dict[str, Any]) -> None:
@@ -93,7 +102,7 @@ class BenchmarkScheduler:
             except Exception as err:  # pylint: disable=broad-except
                 _LOGGER.error("Benchmark warm-up task error for agent %s: %s", agent_id, err)
 
-        task = self._hass.async_create_task(_warm_up_then_probe())
+        task = self._start_task(_warm_up_then_probe(), f"neuralbridge benchmark {agent_id}")
         self._pending_tasks[agent_id] = task
 
     def cancel_pending(self, agent_id: str) -> None:

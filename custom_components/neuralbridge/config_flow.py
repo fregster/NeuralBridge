@@ -273,7 +273,11 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                     continue
                 benchmarker.cancel_pending(agent_id)
                 benchmarker.ensure_profile(agent_cfg)
-                self.hass.async_create_task(benchmarker.async_run_benchmark(agent_id, agent_cfg))
+                self.config_entry.async_create_background_task(
+                    self.hass,
+                    benchmarker.async_run_benchmark(agent_id, agent_cfg),
+                    f"neuralbridge benchmark {agent_id}",
+                )
 
         status_table = self._build_benchmark_status_table(benchmarker, agents)
 

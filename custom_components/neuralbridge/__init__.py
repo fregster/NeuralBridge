@@ -98,6 +98,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry)
         warm_up_delay_seconds=int(warm_up_delay),
         debug_probes=bool(debug_probes),
         inter_probe_delay_seconds=int(inter_probe_delay),
+        config_entry=entry,
     )
     await benchmarker.async_load()
 
@@ -116,7 +117,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry)
         preference_memory=preference_memory,
     )
 
-    # Schedule background benchmark runs for all configured agents
+    # Schedule benchmark runs for all configured agents. Each run is a background
+    # task tied to the entry, so unloading the entry cancels it.
     agents: list[dict[str, Any]] = config.get(CONF_AGENTS, [])
     for agent_config in agents:
         agent_id: str = agent_config.get("id", "")
@@ -124,7 +126,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry)
             continue
         profile = benchmarker.ensure_profile(agent_config)
         if profile.re_benchmark_on_save:
-            hass.async_create_task(benchmarker.async_schedule_benchmark(agent_id, agent_config))
+            await benchmarker.async_schedule_benchmark(agent_id, agent_config)
 
     # Set up platforms (conversation + sensor)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -139,7 +141,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: NeuralBridgeConfigEntry
     """Unload a config entry."""
     _LOGGER.debug("Unloading NeuralBridge integration")
 
-    # Cancel any pending benchmark tasks before unloading
+    # Cancel pending benchmark tasks now; Home Assistant also cancels every
+    # background task created through the entry once the unload completes.
     entry.runtime_data.benchmarker.cancel_all_pending()
 
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
