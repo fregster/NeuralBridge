@@ -203,7 +203,6 @@ exclude = []
 [tool.module-size.baseline]
 "custom_components/neuralbridge/agent_backend.py" = 501
 "custom_components/neuralbridge/agent_benchmark.py" = 545
-"custom_components/neuralbridge/benchmark_models.py" = 320
 "custom_components/neuralbridge/benchmark_probe_runner.py" = 454
 "custom_components/neuralbridge/config_flow.py" = 2706
 "custom_components/neuralbridge/const/__init__.py" = 464

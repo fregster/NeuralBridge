@@ -36,10 +36,11 @@ class BenchmarkProbe:
         messages:          Chat-format message list sent to the agent.  Each
                            entry is a ``{"role": ..., "content": ...}`` dict.
         expected_contains: List of substrings that must ALL appear in the
-                           (lowercased) response for the probe to pass.
+                           (lowercased) response for the probe to pass.  A purely
+                           numeric item must appear as a whole number.
                            ``None`` means this check is not applied.
-        expected_exact:    The entire stripped response (lowercased) must equal
-                           this string for the probe to pass.
+        expected_exact:    The entire response must equal this string, ignoring
+                           case, whitespace and trailing punctuation ("Yes.").
                            ``None`` means this check is not applied.
         word_count_check:  When ``True``, the stripped response must be exactly
                            one word (used by the conciseness probe).
