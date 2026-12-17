@@ -12,11 +12,11 @@ from typing import Final
 SEARCH_PROVIDER_BRAVE: Final = "brave"
 SEARCH_PROVIDER_BRAVE_ANSWERS: Final = "brave_answers"
 SEARCH_PROVIDER_BRAVE_COMBINED: Final = "brave_combined"
-SEARCH_PROVIDERS: Final[list[str]] = [
+SEARCH_PROVIDERS: Final[tuple[str, ...]] = (
     SEARCH_PROVIDER_BRAVE,
     SEARCH_PROVIDER_BRAVE_ANSWERS,
     SEARCH_PROVIDER_BRAVE_COMBINED,
-]
+)
 
 # ── Web search agent configuration keys ──────────────────────────────────────
 CONF_SEARCH_PROVIDER: Final = "search_provider"

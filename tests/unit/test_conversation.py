@@ -5932,14 +5932,14 @@ def test_split_compound_input_case_insensitive() -> None:
     assert result == ["turn off the lights", "set the thermostat to 22"]
 
 
-def test_split_compound_input_caps_at_max_fragments() -> None:
-    """_split_compound_input returns at most MAX_COMPOUND_FRAGMENTS fragments."""
+def test_split_compound_input_returns_fragments_beyond_the_cap() -> None:
+    """_split_compound_input keeps every fragment; FragmentProcessor applies the cap."""
     # Build a command with more conjunctions than the limit allows
     parts = [f"command {i}" for i in range(MAX_COMPOUND_FRAGMENTS + 2)]
     text = " and ".join(parts)
     result = _split_compound_input(text)
-    assert len(result) == MAX_COMPOUND_FRAGMENTS
-    assert result == parts[:MAX_COMPOUND_FRAGMENTS]
+    assert len(result) == MAX_COMPOUND_FRAGMENTS + 2
+    assert result == parts
 
 
 def test_split_compound_input_three_fragments() -> None:

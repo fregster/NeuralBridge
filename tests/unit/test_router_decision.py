@@ -231,8 +231,8 @@ class TestParseRouterResponseFields:
         decision = _parse_router_response('{"local_ha": true, "complexity": 0, "web_search": 1}')
         assert decision == RouterDecision(False, 0)
 
-    @pytest.mark.parametrize(("raw", "expected"), [(-7, 1), (101, 100), (10**30, 100), (42.9, 42)])
-    def test_complexity_clamped_and_truncated(self, raw: float, expected: int) -> None:
+    @pytest.mark.parametrize(("raw", "expected"), [(-7, 1), (101, 100), (10**30, 100), (42.9, 43)])
+    def test_complexity_clamped_and_rounded(self, raw: float, expected: int) -> None:
         decision = _parse_router_response(json.dumps({"local_ha": False, "complexity": raw}))
         assert decision is not None
         assert decision.complexity == expected

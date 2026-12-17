@@ -190,3 +190,13 @@ def test_preference_confirm_and_reject_words_do_not_overlap() -> None:
 def test_suggested_order_cap_and_compound_limit_are_positive() -> None:
     assert const.SUGGESTED_ORDER_NAME_MAX_LEN > 0
     assert const.MAX_COMPOUND_FRAGMENTS >= 2
+
+
+def test_search_providers_is_immutable_and_ordered() -> None:
+    """A Final module constant must not be mutable; order drives the provider dropdown."""
+    assert isinstance(const.SEARCH_PROVIDERS, tuple)
+    assert const.SEARCH_PROVIDERS == (
+        const.SEARCH_PROVIDER_BRAVE,
+        const.SEARCH_PROVIDER_BRAVE_ANSWERS,
+        const.SEARCH_PROVIDER_BRAVE_COMBINED,
+    )

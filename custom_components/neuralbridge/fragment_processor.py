@@ -11,7 +11,7 @@ import dataclasses
 import logging
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from .const import COMPOUND_COMMAND_SEPARATOR
+from .const import COMPOUND_COMMAND_SEPARATOR, MAX_COMPOUND_FRAGMENTS
 
 if TYPE_CHECKING:
     from homeassistant.components.conversation import ConversationInput, ConversationResult
@@ -62,7 +62,9 @@ class FragmentProcessor:
         Each fragment is sent to the processing agents in turn.  If a fragment
         fails (no result), a localised fallback string is used so no fragment is
         silently dropped.  All per-fragment responses are joined with the
-        ``COMPOUND_COMMAND_SEPARATOR`` (`` · ``).
+        ``COMPOUND_COMMAND_SEPARATOR`` (`` · ``).  Only the first
+        ``MAX_COMPOUND_FRAGMENTS`` fragments are processed; when there are more,
+        a localised notice tells the user that the rest were not handled.
 
         Args:
             fragments: Individual command strings from _split_compound_input.
@@ -74,10 +76,18 @@ class FragmentProcessor:
         """
         speech_parts: list[str] = []
         fallback_text = self._agent._localized("responses", "fallback")
-        for fragment in fragments:
+        for fragment in fragments[:MAX_COMPOUND_FRAGMENTS]:
             fragment_input = dataclasses.replace(user_input, text=fragment)
             result = await self._agent._try_processing_agents(processing_agents, fragment_input)
             fragment_speech = self._agent._extract_response_text(result)
             speech_parts.append(fragment_speech if fragment_speech else fallback_text)
         combined = COMPOUND_COMMAND_SEPARATOR.join(speech_parts)
+        if len(fragments) > MAX_COMPOUND_FRAGMENTS:
+            _LOGGER.debug(
+                "Compound command has %d fragments; handled only the first %d",
+                len(fragments),
+                MAX_COMPOUND_FRAGMENTS,
+            )
+            notice = self._agent._localized("responses", "compound_truncated")
+            combined = f"{combined} {notice.format(count=MAX_COMPOUND_FRAGMENTS)}"
         return self._agent._create_result(combined, user_input.conversation_id)

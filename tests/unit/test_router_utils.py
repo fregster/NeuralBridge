@@ -190,10 +190,11 @@ class TestSplitCompoundInput:
     def test_leading_conjunction_yields_single_fragment(self) -> None:
         assert _split_compound_input("and   ") == ["and"]
 
-    def test_fragment_count_capped(self) -> None:
+    def test_splitter_returns_every_fragment(self) -> None:
+        """The cap is applied (and reported) by FragmentProcessor, not by the splitter."""
         text = " and ".join(f"cmd{i}" for i in range(MAX_COMPOUND_FRAGMENTS + 2))
         result = _split_compound_input(text)
-        assert result == [f"cmd{i}" for i in range(MAX_COMPOUND_FRAGMENTS)]
+        assert result == [f"cmd{i}" for i in range(MAX_COMPOUND_FRAGMENTS + 2)]
 
 
 # ---------------------------------------------------------------------------

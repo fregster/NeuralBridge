@@ -14,6 +14,9 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any, NamedTuple
 
+from .benchmark_probe_eval import (
+    _evaluate_probe as _evaluate_probe,  # noqa: PLC0414 - re-export for existing importers
+)
 from .benchmark_probes import PROBES_BY_DIMENSION
 
 _LOGGER = logging.getLogger(__name__)
@@ -213,56 +216,6 @@ class BenchmarkProfile:
             realworld_sample_count=data.get("realworld_sample_count", 0),
             probe_results=data.get("probe_results", {}),
         )
-
-
-def _evaluate_probe(probe: Any, response_text: str) -> bool:
-    """Evaluate whether an agent response satisfies a probe's pass criteria.
-
-    Applies the six optional criteria in order:
-
-    1. ``expected_exact`` — stripped, lowercased response must equal the
-       target string exactly.
-    2. ``expected_contains`` — all substrings in the list must appear in the
-       lowercased response.
-    3. ``word_count_check`` — the stripped response must be a single word.
-    4. ``min_word_count`` — the stripped response must have at least this many
-       whitespace-delimited words.
-    5. ``max_word_count`` — the stripped response must have no more than this
-       many whitespace-delimited words.
-    6. ``starts_with`` — the stripped (lowercased) response must begin with
-       this string (case-insensitive).
-
-    All active criteria must pass simultaneously.
-
-    Args:
-        probe:         The :class:`~.benchmark_probes.BenchmarkProbe` definition.
-        response_text: Raw text returned by the agent for this probe.
-
-    Returns:
-        ``True`` if all active criteria pass, ``False`` otherwise.
-    """
-    text = response_text.strip()
-    lower = text.lower()
-    word_count = len(text.split())
-
-    if probe.expected_exact is not None and lower != probe.expected_exact.lower():
-        return False
-
-    if probe.expected_contains is not None:
-        for substr in probe.expected_contains:
-            if substr.lower() not in lower:
-                return False
-
-    if probe.word_count_check and word_count != 1:
-        return False
-
-    if probe.min_word_count is not None and word_count < probe.min_word_count:
-        return False
-
-    if probe.max_word_count is not None and word_count > probe.max_word_count:
-        return False
-
-    return probe.starts_with is None or lower.startswith(probe.starts_with.lower())
 
 
 def _compute_scores(

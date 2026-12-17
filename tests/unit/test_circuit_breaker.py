@@ -72,7 +72,7 @@ class TestCircuitBreaker:
             assert cb.is_open("agent-1") is True
 
     def test_is_open_false_after_cooldown(self) -> None:
-        """Test circuit resets and allows retry after cooldown expires."""
+        """Test the circuit goes half-open and allows a trial call after cooldown."""
         cb = CircuitBreaker(failure_threshold=2, cooldown_seconds=60)
         with patch("time.monotonic", return_value=1000.0):
             cb.record_failure("agent-1")
@@ -82,10 +82,10 @@ class TestCircuitBreaker:
         # 61 seconds later — cooldown has passed
         with patch("time.monotonic", return_value=1061.0):
             assert cb.is_open("agent-1") is False
-            # State should be reset after cooldown
+            # Half-open: the trip is remembered until the trial call's outcome
             state = cb.get_state("agent-1")
-            assert state.tripped is False
-            assert state.failure_count == 0
+            assert state.tripped is True
+            assert state.failure_count == 2
 
     def test_record_success_resets_state(self) -> None:
         """Test recording a success clears all failure state."""

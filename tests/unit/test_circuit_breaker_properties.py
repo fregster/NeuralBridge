@@ -45,11 +45,9 @@ class CircuitBreakerMachine(RuleBasedStateMachine):
         self.threshold = threshold
         self.cooldown = cooldown
 
-    def _expire(self, agent: str) -> None:
+    def _half_open(self, agent: str) -> bool:
         trip = self.tripped_at.get(agent)
-        if trip is not None and self.now - trip > self.cooldown:
-            del self.tripped_at[agent]
-            self.failures[agent] = 0
+        return trip is not None and self.now - trip > self.cooldown
 
     @rule(agent=_AGENTS, timeout=st.booleans())
     def fail(self, agent: str, timeout: bool) -> None:
@@ -58,7 +56,9 @@ class CircuitBreakerMachine(RuleBasedStateMachine):
         else:
             self.breaker.record_failure(agent)
         self.failures[agent] = self.failures.get(agent, 0) + 1
-        if self.failures[agent] >= self.threshold and agent not in self.tripped_at:
+        if self._half_open(agent):
+            self.tripped_at[agent] = self.now  # failed trial call: re-open at once
+        elif self.failures[agent] >= self.threshold and agent not in self.tripped_at:
             self.tripped_at[agent] = self.now
 
     @rule(agent=_AGENTS)
@@ -69,8 +69,7 @@ class CircuitBreakerMachine(RuleBasedStateMachine):
 
     @rule(agent=_AGENTS)
     def check(self, agent: str) -> None:
-        self._expire(agent)
-        expected = agent in self.tripped_at
+        expected = agent in self.tripped_at and not self._half_open(agent)
         assert self.breaker.is_open(agent) is expected
         if expected:
             assert self.now - self.tripped_at[agent] <= self.cooldown
