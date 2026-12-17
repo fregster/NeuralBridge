@@ -3404,8 +3404,10 @@ async def test_run_benchmarks_now_first_visit_shows_form(hass: HomeAssistant) ->
     hass.data[DOMAIN][entry.entry_id] = {DATA_BENCHMARKER: _make_mock_benchmarker()}
     handler = _make_handler(entry, hass)
 
-    with patch.object(hass, "async_create_task"):
-        result = await handler.async_step_run_benchmarks_now()
+    # Let the (mocked) benchmark task run to completion instead of discarding the
+    # coroutine, which would leave it never awaited.
+    result = await handler.async_step_run_benchmarks_now()
+    await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "run_benchmarks_now"
@@ -3422,6 +3424,7 @@ async def test_run_benchmarks_now_launches_ollama_and_existing(hass: HomeAssista
     handler = _make_handler(entry, hass)
 
     result = await handler.async_step_run_benchmarks_now()
+    await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "run_benchmarks_now"
@@ -3431,6 +3434,7 @@ async def test_run_benchmarks_now_launches_ollama_and_existing(hass: HomeAssista
     assert "a1" in called_ids
     assert "a2" in called_ids
     assert "a3" not in called_ids  # LOCAL_HA must be skipped
+    assert mock_bm.async_run_benchmark.await_count == 2
 
 
 async def test_run_benchmarks_now_skips_web_search(hass: HomeAssistant) -> None:

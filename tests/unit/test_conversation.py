@@ -8045,22 +8045,23 @@ async def test_classify_with_router_appends_pref_hint(
     }
 
     mock_client = MagicMock()
-    mock_client.chat = AsyncMock(
+    mock_client.generate = AsyncMock(
         return_value=OllamaResponse(
             content='{"local_ha": false, "complexity": 50, "confidence": 0.9}'
         )
     )
 
+    # Patch the name the Ollama router backend looks up; a real client opens a socket.
     with patch(
-        "custom_components.neuralbridge.ollama_client.OllamaClient",
+        "custom_components.neuralbridge.router_backends.ollama_router_backend.OllamaClient",
         return_value=mock_client,
     ):
         await agent._classify_with_router(router_config, "Get latest news")
 
-    # Result is either a RouterDecision or None (fallback) — either is valid.
-    # The important thing is that build_pref_hint was called for the for_router branch.
-    # Verify by checking that confirmed preferences were queried:
+    # build_pref_hint ran for the for_router branch and its hint reached the prompt.
     mock_pm.all_confirmed.assert_called()
+    mock_client.generate.assert_awaited_once()
+    assert "BBC" in mock_client.generate.await_args.args[0]
 
 
 # ---------------------------------------------------------------------------

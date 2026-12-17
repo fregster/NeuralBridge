@@ -5,11 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-import pytest
-
 from custom_components.neuralbridge.pending_cache import PendingCache
-
-pytestmark = pytest.mark.asyncio
 
 
 class TestPendingCacheInit:

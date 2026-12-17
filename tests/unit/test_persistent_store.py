@@ -5,11 +5,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-import pytest
-
 from custom_components.neuralbridge.persistent_store import AsyncPersistentStore
-
-pytestmark = pytest.mark.asyncio
 
 # ---------------------------------------------------------------------------
 # Minimal concrete subclass for testing

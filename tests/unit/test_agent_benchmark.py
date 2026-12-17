@@ -1158,8 +1158,12 @@ async def test_run_ollama_probes_aggregates_results(hass: HomeAssistant) -> None
             prompt_eval_duration_ns=500_000_000,
         )
 
+    # The probe runner owns client creation, so patch it there: a real OllamaClient
+    # would open a socket for the pre-flight /api/ps check and the warm-up request.
+    mock_client = AsyncMock()
+    mock_client.async_get_running_models.return_value = []
     with (
-        patch.object(benchmarker, "_get_ollama_client", return_value=AsyncMock()),
+        patch.object(benchmarker._probe_runner, "_get_ollama_client", return_value=mock_client),
         patch.object(
             benchmarker,
             "_run_single_ollama_probe",
@@ -1167,6 +1171,9 @@ async def test_run_ollama_probes_aggregates_results(hass: HomeAssistant) -> None
         ),
     ):
         await benchmarker._run_ollama_probes("agent-1", config, profile)
+
+    mock_client.async_get_running_models.assert_awaited_once()
+    mock_client.chat.assert_awaited_once()  # warm-up only; scored probes are patched
 
     assert profile.probe_tokens_per_sec is not None
     assert profile.probe_tokens_per_sec == pytest.approx(10.0)
