@@ -53,6 +53,7 @@ from .const import (
     DEFAULT_SEARCH_TIMEOUT,
     DEFAULT_TIMEOUT,
 )
+from .conversation_response import response_speech, usable_response_section
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -322,10 +323,8 @@ class IntegratedAgentBackend:
         finally:
             current_chat_log.reset(token)
 
-        if not response or "response" not in response:
-            return None
-
-        speech = response["response"].get("speech", {}).get("plain", {}).get("speech", "")
+        section = usable_response_section(response, entity_id)
+        speech = response_speech(section) if section is not None else ""
         return _make_result(self._hass, speech, user_input.conversation_id) if speech else None
 
     async def close(self) -> None:
@@ -399,17 +398,16 @@ class LocalHAAgentBackend:
         finally:
             current_chat_log.reset(token)
 
-        if not response or "response" not in response:
+        response_section = usable_response_section(response, entity_id, logging.DEBUG)
+        if response_section is None:
             return None
-
-        response_section = response["response"]
         assist_mode: bool = agent_config.get(CONF_AGENT_ASSIST_MODE, DEFAULT_AGENT_ASSIST_MODE)
         if assist_mode:
             response_type = str(response_section.get("response_type", ""))
             if response_type != "action_done":
                 return None
 
-        speech = response_section.get("speech", {}).get("plain", {}).get("speech", "")
+        speech = response_speech(response_section)
         return _make_result(self._hass, speech, user_input.conversation_id) if speech else None
 
     async def close(self) -> None:

@@ -2864,7 +2864,7 @@ async def test_process_with_existing_assist_mode_absent_defaults_to_false(
 
     service_response = {
         "response": {
-            "response_type": "error",
+            "response_type": "query_answer",
             "speech": {"plain": {"speech": "Sorry, I can't do that"}},
         }
     }
