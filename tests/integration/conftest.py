@@ -8,10 +8,8 @@ payload NeuralBridge sends. Direct HTTP (Ollama, Brave) is faked with
 
 from __future__ import annotations
 
-from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
 
 import pytest
 from homeassistant.components.conversation.const import DATA_COMPONENT
@@ -20,9 +18,6 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.neuralbridge.const import CONF_AGENTS, CONF_MAX_RETRIES, DOMAIN
-from custom_components.neuralbridge.ollama_client import OllamaClient
-from custom_components.neuralbridge.providers.brave_answers import BraveAnswersProvider
-from custom_components.neuralbridge.providers.brave_search import BraveSearchProvider
 
 from .fake_llm import FakeLLMEntity, FakeLLMs
 
@@ -30,7 +25,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
     from homeassistant.core import HomeAssistant
-    from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 _INTEGRATION_DIR = Path(__file__).parent
 
@@ -84,27 +78,6 @@ async def add_fake_llms(
         return registry
 
     return _add
-
-
-@pytest.fixture
-async def direct_http(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> AsyncIterator[None]:
-    """Route NeuralBridge's direct HTTP clients (Ollama, Brave) through ``aioclient_mock``.
-
-    ``aioclient_mock`` already fakes HA's shared websession. Until P6.1 makes
-    the clients use ``async_get_clientsession``, they build their own
-    ``aiohttp.ClientSession`` in ``_get_session``; while that method exists it
-    is pointed at a session bound to the same mocker. Afterwards this fixture
-    patches nothing and the shared-session path is used unchanged.
-    """
-    session = aioclient_mock.create_session(hass.loop)
-    with ExitStack() as stack:
-        for client_cls in (OllamaClient, BraveSearchProvider, BraveAnswersProvider):
-            if hasattr(client_cls, "_get_session"):
-                stack.enter_context(patch.object(client_cls, "_get_session", return_value=session))
-        yield
-    await session.close()
 
 
 @pytest.fixture

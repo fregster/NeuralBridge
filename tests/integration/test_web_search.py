@@ -29,7 +29,6 @@ BRAVE_RESPONSE = {
 async def test_web_search_agent_answers_from_brave(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
-    direct_http: None,
     setup_neuralbridge: Callable[..., Awaitable[Any]],
 ) -> None:
     """The query goes to Brave with the API key and the result snippet is spoken."""

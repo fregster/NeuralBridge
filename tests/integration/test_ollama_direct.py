@@ -21,7 +21,6 @@ CHAT_URL = f"{OLLAMA_URL}/api/chat"
 async def test_ollama_agent_answers_over_http(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
-    direct_http: None,
     setup_neuralbridge: Callable[..., Awaitable[Any]],
 ) -> None:
     """The user's text is POSTed to /api/chat and the model's reply is spoken."""
@@ -45,7 +44,6 @@ async def test_ollama_agent_answers_over_http(
 async def test_ollama_http_error_falls_back(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
-    direct_http: None,
     setup_neuralbridge: Callable[..., Awaitable[Any]],
 ) -> None:
     """An HTTP 500 from Ollama is not spoken; the user hears a fallback message."""

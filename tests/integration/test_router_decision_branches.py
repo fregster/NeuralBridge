@@ -34,7 +34,6 @@ def _decision(*, local_ha: bool = False, web_search: bool = False) -> str:
 async def test_web_search_decision_promotes_web_search_agent(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
-    direct_http: None,
     add_fake_llms: Callable[..., Awaitable[Any]],
     setup_neuralbridge: Callable[..., Awaitable[Any]],
 ) -> None:
