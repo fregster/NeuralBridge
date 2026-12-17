@@ -1,7 +1,7 @@
 """Core / foundational constants for NeuralBridge.
 
 Covers: domain identity, language, storage, basic config keys,
-agent types, priority ranges, hass.data sub-keys, dispatcher
+agent types, priority ranges, dispatcher
 signals, service names, and generic log/response messages.
 """
 
@@ -101,13 +101,6 @@ PRIORITY_MIN: Final = 0
 PRIORITY_MAX: Final = 100
 PRIORITY_ROUTER: Final = 0  # Reserved for routing/filter agents (TinyLlama, Qwen)
 PRIORITY_MIN_PROCESSING: Final = 1  # Minimum allowed priority for processing agents (UI slider)
-
-# ── hass.data sub-keys ────────────────────────────────────────────────────────
-DATA_STATISTICS: Final = "statistics"
-DATA_RESPONSE_CACHE: Final = "response_cache"
-DATA_SESSION_MEMORY: Final = "session_memory"
-DATA_CIRCUIT_BREAKER: Final = "circuit_breaker"
-DATA_ENTITY_CONTEXT: Final = "entity_context_cache"
 
 # ── Dispatcher signals ────────────────────────────────────────────────────────
 # Format with entry_id: SIGNAL_STATS_UPDATED.format(entry_id=entry_id)

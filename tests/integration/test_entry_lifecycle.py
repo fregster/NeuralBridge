@@ -47,7 +47,7 @@ async def test_setup_unload_reload(
     add_fake_llms: Callable[..., Awaitable[Any]],
     setup_neuralbridge: Callable[..., Awaitable[Any]],
 ) -> None:
-    """Unload removes services, the entity and benchmark tasks; reload restores them."""
+    """Unload stops the entity and benchmark tasks; actions stay registered (action-setup)."""
     llms = await add_fake_llms("general_llm")
     llms[LLM].reply = "hello"
     entry = await setup_neuralbridge([integrated_agent(LLM, 1, "General")])
@@ -60,10 +60,11 @@ async def test_setup_unload_reload(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.NOT_LOADED
-    assert not any(hass.services.has_service(DOMAIN, svc) for svc in SERVICES)
+    # Actions are registered once in async_setup and outlive the entry (action-setup).
+    assert all(hass.services.has_service(DOMAIN, svc) for svc in SERVICES)
     assert hass.states.get(NEURALBRIDGE_ENTITY_ID).state == STATE_UNAVAILABLE
     assert _live_benchmark_tasks() == []
-    assert entry.entry_id not in hass.data.get(DOMAIN, {})
+    assert DOMAIN not in hass.data or entry.entry_id not in hass.data[DOMAIN]
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.LOADED

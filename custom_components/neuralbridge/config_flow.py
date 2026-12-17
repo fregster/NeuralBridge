@@ -76,8 +76,6 @@ from .const import (
     CONF_STRATEGY_SMART_HOME_INTENT,
     CONF_SYSTEM_PROMPT,
     CONF_TIMEOUT,
-    DATA_BENCHMARKER,
-    DATA_RESPONSE_CACHE,
     DEFAULT_AGENT_CACHE_ENABLED,
     DEFAULT_AGENT_ENABLED,
     DEFAULT_AGENT_MAX_COMPLEXITY,
@@ -150,6 +148,7 @@ from .const import (
     SEARCH_PROVIDERS,
 )
 from .languages_loader import get_string, list_available_languages
+from .runtime_data import get_runtime_data
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigFlowResult
@@ -261,8 +260,8 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
         if user_input is not None and user_input.get("back_to_menu", False):
             return await self.async_step_init()
 
-        entry_data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
-        benchmarker: AgentBenchmarker | None = entry_data.get(DATA_BENCHMARKER)
+        runtime = get_runtime_data(self.config_entry)
+        benchmarker: AgentBenchmarker | None = runtime.benchmarker if runtime else None
         agents: list[dict[str, Any]] = list(self.config_entry.data.get(CONF_AGENTS, []))
         skippable = {AGENT_TYPE_LOCAL_HA, AGENT_TYPE_WEB_SEARCH}
 
@@ -275,7 +274,11 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                     continue
                 benchmarker.cancel_pending(agent_id)
                 benchmarker.ensure_profile(agent_cfg)
-                self.hass.async_create_task(benchmarker.async_run_benchmark(agent_id, agent_cfg))
+                self.config_entry.async_create_background_task(
+                    self.hass,
+                    benchmarker.async_run_benchmark(agent_id, agent_cfg),
+                    f"neuralbridge benchmark {agent_id}",
+                )
 
         status_table = self._build_benchmark_status_table(benchmarker, agents)
 
@@ -2193,8 +2196,8 @@ class NeuralBridgeOptionsFlowHandler(config_entries.OptionsFlow):
                 data=current_data,
             )
 
-            entry_data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
-            response_cache = entry_data.get(DATA_RESPONSE_CACHE)
+            runtime = get_runtime_data(self.config_entry)
+            response_cache = runtime.response_cache if runtime else None
             if response_cache is not None:
                 if purge_now:
                     purged = response_cache.invalidate()

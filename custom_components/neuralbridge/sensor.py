@@ -14,8 +14,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.const import EntityCategory
 
 from .const import (
     AGENT_TYPE_LOCAL_HA,
@@ -28,32 +27,34 @@ from .const import (
     CONF_GUARD_RAIL_ENABLED_FOR_AGENT,
     CONF_OLLAMA_MODEL,
     CONF_PRIORITY,
-    DATA_BENCHMARKER,
-    DATA_CIRCUIT_BREAKER,
-    DATA_PREFERENCE_MEMORY,
-    DATA_STATISTICS,
     DEFAULT_AGENT_CACHE_ENABLED,
     DEFAULT_AGENT_ENABLED,
     DEFAULT_GUARD_RAIL_ENABLED_FOR_AGENT,
-    DOMAIN,
     PRIORITY_ROUTER,
     SIGNAL_PREFERENCES_UPDATED,
     SIGNAL_STATS_UPDATED,
 )
+from .entity import NeuralBridgeEntity
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
     from .agent_benchmark import AgentBenchmarker
     from .circuit_breaker import CircuitBreaker
     from .preference_memory import PreferenceMemory
+    from .runtime_data import NeuralBridgeConfigEntry
     from .statistics import AgentStatistics, AgentStats
 
 
+# Entities only write state on dispatcher pushes; nothing to serialise.
+PARALLEL_UPDATES = 0
+
+
 async def async_setup_entry(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    hass: HomeAssistant,  # noqa: ARG001 - platform setup signature required by HA
+    config_entry: NeuralBridgeConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the NeuralBridge sensor entities.
@@ -66,11 +67,11 @@ async def async_setup_entry(
         config_entry: The integration's config entry.
         async_add_entities: Callback to register new entities.
     """
-    entry_data = hass.data[DOMAIN][config_entry.entry_id]
-    statistics: AgentStatistics = entry_data[DATA_STATISTICS]
-    circuit_breaker: CircuitBreaker = entry_data[DATA_CIRCUIT_BREAKER]
-    benchmarker: AgentBenchmarker | None = entry_data.get(DATA_BENCHMARKER)
-    preference_memory: PreferenceMemory | None = entry_data.get(DATA_PREFERENCE_MEMORY)
+    data = config_entry.runtime_data
+    statistics = data.statistics
+    circuit_breaker = data.circuit_breaker
+    benchmarker = data.benchmarker
+    preference_memory = data.preference_memory
     agents: list[dict[str, Any]] = config_entry.data.get(CONF_AGENTS, [])
 
     entities: list[SensorEntity] = [NeuralBridgeStatsSensor(config_entry, statistics)]
@@ -78,12 +79,11 @@ async def async_setup_entry(
         NeuralBridgeAgentSensor(config_entry, agent, statistics, circuit_breaker, benchmarker)
         for agent in agents
     )
-    if preference_memory is not None:
-        entities.append(NeuralBridgePreferencesSensor(config_entry, preference_memory))
+    entities.append(NeuralBridgePreferencesSensor(config_entry, preference_memory))
     async_add_entities(entities)
 
 
-class NeuralBridgeStatsSensor(SensorEntity):
+class NeuralBridgeStatsSensor(NeuralBridgeEntity, SensorEntity):
     """Sensor entity reporting NeuralBridge routing statistics.
 
     State: total routing requests since last HA restart.
@@ -91,10 +91,11 @@ class NeuralBridgeStatsSensor(SensorEntity):
                 avg_latency_ms, success_rate).
     """
 
-    _attr_icon = "mdi:chart-bar"
+    _attr_translation_key = "statistics"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = "requests"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
-    _attr_should_poll = False
+    _update_signal = SIGNAL_STATS_UPDATED
 
     def __init__(self, config_entry: ConfigEntry, statistics: AgentStatistics) -> None:
         """Initialise the sensor.
@@ -103,26 +104,8 @@ class NeuralBridgeStatsSensor(SensorEntity):
             config_entry: The integration's config entry.
             statistics: Shared statistics tracker written to by the conversation entity.
         """
-        self._config_entry = config_entry
+        super().__init__(config_entry, "stats")
         self._statistics = statistics
-        self._attr_name = "NeuralBridge Statistics"
-        self._attr_unique_id = f"{config_entry.entry_id}_stats"
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to dispatcher signal when added to Home Assistant."""
-        signal = SIGNAL_STATS_UPDATED.format(entry_id=self._config_entry.entry_id)
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                signal,
-                self._handle_stats_update,
-            )
-        )
-
-    @callback
-    def _handle_stats_update(self) -> None:
-        """Handle a statistics update notification from the conversation entity."""
-        self.async_write_ha_state()
 
     @property
     def native_value(self) -> int:
@@ -143,7 +126,7 @@ class NeuralBridgeStatsSensor(SensorEntity):
         return self._statistics.get_all()
 
 
-class NeuralBridgeAgentSensor(SensorEntity):
+class NeuralBridgeAgentSensor(NeuralBridgeEntity, SensorEntity):
     """Per-agent sensor exposing operational metrics and capability attributes.
 
     State: total routing requests routed to this agent since last HA restart.
@@ -152,9 +135,12 @@ class NeuralBridgeAgentSensor(SensorEntity):
                 block count and block rate.
     """
 
+    # One sensor per agent is noisy on most dashboards; users enable the ones they want.
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_native_unit_of_measurement = "requests"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
-    _attr_should_poll = False
+    _update_signal = SIGNAL_STATS_UPDATED
 
     def __init__(
         self,
@@ -173,33 +159,17 @@ class NeuralBridgeAgentSensor(SensorEntity):
             circuit_breaker: Shared circuit breaker for reading per-agent state.
             benchmarker:   Optional shared benchmarker for capability attributes.
         """
-        self._config_entry = config_entry
-        self._agent_config = agent_config
         self._agent_id: str = agent_config.get("id", "")
+        super().__init__(config_entry, f"{self._agent_id}_agent")
+        self._agent_config = agent_config
         self._statistics = statistics
         self._circuit_breaker = circuit_breaker
         self._benchmarker = benchmarker
         agent_name: str = agent_config.get(CONF_AGENT_NAME, "Unknown")
         is_router = agent_config.get(CONF_PRIORITY, 1) == PRIORITY_ROUTER
-        self._attr_name = f"NeuralBridge {agent_name}"
-        self._attr_unique_id = f"{config_entry.entry_id}_{self._agent_id}_agent"
-        self._attr_icon = "mdi:filter-outline" if is_router else "mdi:robot"
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to dispatcher signal when added to Home Assistant."""
-        signal = SIGNAL_STATS_UPDATED.format(entry_id=self._config_entry.entry_id)
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                signal,
-                self._handle_stats_update,
-            )
-        )
-
-    @callback
-    def _handle_stats_update(self) -> None:
-        """Handle a statistics update notification from the conversation entity."""
-        self.async_write_ha_state()
+        # Router and processing agents differ only in their icon (icons.json).
+        self._attr_translation_key = "router_agent" if is_router else "agent"
+        self._attr_translation_placeholders = {"agent_name": agent_name}
 
     @property
     def native_value(self) -> int:
@@ -304,7 +274,7 @@ class NeuralBridgeAgentSensor(SensorEntity):
         return attrs
 
 
-class NeuralBridgePreferencesSensor(SensorEntity):
+class NeuralBridgePreferencesSensor(NeuralBridgeEntity, SensorEntity):
     """Sensor entity exposing the adaptive preference memory for one config entry.
 
     State: number of confirmed (active) preferences.
@@ -315,10 +285,11 @@ class NeuralBridgePreferencesSensor(SensorEntity):
     store is mutated.
     """
 
-    _attr_icon = "mdi:brain"
+    _attr_translation_key = "preferences"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = "preferences"
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_should_poll = False
+    _update_signal = SIGNAL_PREFERENCES_UPDATED
 
     def __init__(
         self,
@@ -331,26 +302,8 @@ class NeuralBridgePreferencesSensor(SensorEntity):
             config_entry: The integration's config entry.
             preference_memory: Shared preference memory instance.
         """
-        self._config_entry = config_entry
+        super().__init__(config_entry, "preferences")
         self._preference_memory = preference_memory
-        self._attr_name = "NeuralBridge Preferences"
-        self._attr_unique_id = f"{config_entry.entry_id}_preferences"
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to dispatcher signal when added to Home Assistant."""
-        signal = SIGNAL_PREFERENCES_UPDATED.format(entry_id=self._config_entry.entry_id)
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                signal,
-                self._handle_prefs_update,
-            )
-        )
-
-    @callback
-    def _handle_prefs_update(self) -> None:
-        """Handle a preference store update notification."""
-        self.async_write_ha_state()
 
     @property
     def native_value(self) -> int:

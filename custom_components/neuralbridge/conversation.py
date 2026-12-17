@@ -22,13 +22,6 @@ from .const import (
     CONF_OLLAMA_URL,
     CONF_ROUTER_CUSTOM_PROMPT,
     CONF_SEARCH_API_KEY,
-    DATA_BENCHMARKER,
-    DATA_CIRCUIT_BREAKER,
-    DATA_ENTITY_CONTEXT,
-    DATA_PREFERENCE_MEMORY,
-    DATA_RESPONSE_CACHE,
-    DATA_SESSION_MEMORY,
-    DATA_STATISTICS,
     DEFAULT_CIRCUIT_BREAKER_COOLDOWN,
     DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
     DEFAULT_ENABLE_HOME_CONTROL,
@@ -37,8 +30,8 @@ from .const import (
     DEFAULT_RESPONSE_CACHE_SEMANTIC,
     DEFAULT_RESPONSE_CACHE_TTL,
     DEFAULT_SEMANTIC_CACHE_TTL,
-    DOMAIN,
 )
+from .entity import NeuralBridgeEntity
 from .entity_context import EntityContextCache
 from .guard_rail import GuardRailCache, GuardRailChecker, HighStakesCache
 from .languages_loader import get_string
@@ -75,6 +68,7 @@ from .router_engine import (
 from .router_engine import (
     _split_compound_input as _split_compound_input,  # noqa: PLC0414
 )
+from .runtime_data import get_runtime_data, merged_config
 from .session_memory import SessionMemory
 from .statistics import AgentStatistics
 
@@ -90,6 +84,9 @@ if TYPE_CHECKING:
     from .web_search_client import WebSearchClient
 
 _LOGGER = logging.getLogger(__name__)
+
+# Requests are independent; Home Assistant must not serialise them.
+PARALLEL_UPDATES = 0
 
 # ---------------------------------------------------------------------------
 # Logging safety helper
@@ -163,46 +160,49 @@ async def async_setup_entry(
     async_add_entities([agent])
 
 
-class NeuralBridgeAgent(ConversationEntity):
+class NeuralBridgeAgent(NeuralBridgeEntity, ConversationEntity):
     """NeuralBridge conversation agent with priority-based routing."""
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
         """Initialize the agent."""
+        super().__init__(config_entry)
         self.hass = hass
-        self._config_entry = config_entry
-        self._attr_name = "NeuralBridge"
-        self._attr_unique_id = config_entry.entry_id
+        # The device's main entity: it takes the device name ("NeuralBridge").
+        self._attr_name = None
         self._ollama_clients: dict[str, OllamaClient] = {}
         self._web_search_clients: dict[str, WebSearchClient] = {}
         self._guard_rail_checker: GuardRailChecker | None = None
         self._guard_rail_rules_snapshot: dict[str, list[str]] | None = None
         self._guard_rail_cache = GuardRailCache()
         self._high_stakes_cache = HighStakesCache()
-        # Shared objects created by __init__.py and stored in hass.data
-        entry_data = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {})
-        self._circuit_breaker: CircuitBreaker = entry_data.get(
-            DATA_CIRCUIT_BREAKER,
-            CircuitBreaker(
+        # Shared objects created by __init__.py and stored on entry.runtime_data.
+        # The defaults only apply when the entity is built without a set-up entry.
+        data = get_runtime_data(config_entry)
+        self._circuit_breaker: CircuitBreaker = (
+            data.circuit_breaker
+            if data
+            else CircuitBreaker(
                 failure_threshold=DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
                 cooldown_seconds=DEFAULT_CIRCUIT_BREAKER_COOLDOWN,
-            ),
+            )
         )
-        self._statistics: AgentStatistics = entry_data.get(DATA_STATISTICS, AgentStatistics())
-        self._response_cache: ResponseCache = entry_data.get(
-            DATA_RESPONSE_CACHE,
-            ResponseCache(
+        self._statistics: AgentStatistics = data.statistics if data else AgentStatistics()
+        self._response_cache: ResponseCache = (
+            data.response_cache
+            if data
+            else ResponseCache(
                 enabled=DEFAULT_RESPONSE_CACHE_ENABLED,
                 ttl_seconds=DEFAULT_RESPONSE_CACHE_TTL,
                 semantic=DEFAULT_RESPONSE_CACHE_SEMANTIC,
                 semantic_ttl_seconds=DEFAULT_SEMANTIC_CACHE_TTL,
-            ),
+            )
         )
-        self._session_memory: SessionMemory = entry_data.get(DATA_SESSION_MEMORY, SessionMemory())
-        self._entity_context_cache: EntityContextCache = entry_data.get(
-            DATA_ENTITY_CONTEXT, EntityContextCache()
+        self._session_memory: SessionMemory = data.session_memory if data else SessionMemory()
+        self._entity_context_cache: EntityContextCache = (
+            data.entity_context if data else EntityContextCache()
         )
         # Feature 15 — Adaptive Preference Learning
-        self._preference_memory: PreferenceMemory | None = entry_data.get(DATA_PREFERENCE_MEMORY)
+        self._preference_memory: PreferenceMemory | None = data.preference_memory if data else None
         self._pending_preference_suggestions: dict[str, PreferenceSuggestion] = {}
         # Unified LLM execution proxy — handles INTEGRATED and OLLAMA backends with
         # shared prompt-enrichment (verbosity, preferences, sensor context, language).
@@ -261,19 +261,17 @@ class NeuralBridgeAgent(ConversationEntity):
         Returns:
             Merged configuration dictionary.
         """
-        merged: dict[str, Any] = {**self._config_entry.data, **self._config_entry.options}
-        return merged
+        return merged_config(self._config_entry)
 
     def _get_benchmarker(self) -> "AgentBenchmarker | None":
         """Return the shared AgentBenchmarker, or None when not yet set up.
 
         Returns:
-            The :class:`AgentBenchmarker` stored in ``hass.data`` for this
-            config entry, or ``None`` when the benchmarker has not been
-            initialised (e.g. first boot before setup completes).
+            The :class:`AgentBenchmarker` on this entry's runtime data, or
+            ``None`` when the entry has no runtime data (not set up).
         """
-        entry_data = self.hass.data.get(DOMAIN, {}).get(self._config_entry.entry_id, {})
-        return entry_data.get(DATA_BENCHMARKER)  # type: ignore[no-any-return]
+        data = get_runtime_data(self._config_entry)
+        return data.benchmarker if data else None
 
     async def async_process(self, user_input: ConversationInput) -> ConversationResult:
         """Process a user input through the priority-based routing system."""

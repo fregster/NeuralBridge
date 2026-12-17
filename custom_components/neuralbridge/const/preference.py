@@ -1,7 +1,7 @@
 """Adaptive Preference Learning (APL) constants for NeuralBridge (Feature 15).
 
 Covers: master toggle, storage limits, suggestion cooldown, auto-confirm
-corrections, hass.data key, HA services, events, dispatcher signal,
+corrections, HA services, events, dispatcher signal,
 and confirmation/rejection keyword sets.
 """
 
@@ -31,8 +31,6 @@ DEFAULT_PREFERENCE_SUGGESTION_COOLDOWN_DAYS: Final = 7
 CONF_PREFERENCE_AUTO_CONFIRM_CORRECTIONS: Final = "preference_auto_confirm_corrections"
 DEFAULT_PREFERENCE_AUTO_CONFIRM_CORRECTIONS: Final = True
 
-# ── hass.data sub-key ─────────────────────────────────────────────────────────
-DATA_PREFERENCE_MEMORY: Final = "preference_memory"
 
 # ── HA services ───────────────────────────────────────────────────────────────
 SERVICE_CLEAR_PREFERENCES: Final = "clear_preferences"

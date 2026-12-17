@@ -58,8 +58,6 @@ from custom_components.neuralbridge.const import (
     CONF_SEARCH_RESULT_COUNT,
     CONF_SYSTEM_PROMPT,
     CONF_TIMEOUT,
-    DATA_BENCHMARKER,
-    DATA_RESPONSE_CACHE,
     DEFAULT_AGENT_CACHE_ENABLED,
     DEFAULT_DEFAULT_PROMPT,
     DEFAULT_ENABLE_HOME_CONTROL,
@@ -98,6 +96,7 @@ from custom_components.neuralbridge.const import (
     SEARCH_PROVIDER_BRAVE_ANSWERS,
     SEARCH_PROVIDER_BRAVE_COMBINED,
 )
+from tests.conftest import build_runtime_data
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -1221,8 +1220,7 @@ async def test_advanced_settings_purges_cache(hass: HomeAssistant) -> None:
     mock_cache.invalidate.return_value = 3
 
     entry = _entry_with_agents(hass, [])
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_RESPONSE_CACHE: mock_cache}
+    build_runtime_data(hass, entry, response_cache=mock_cache)
 
     handler = _make_handler(entry, hass)
 
@@ -1258,8 +1256,7 @@ async def test_advanced_settings_configures_without_purge(hass: HomeAssistant) -
     mock_cache = MagicMock()
 
     entry = _entry_with_agents(hass, [])
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_RESPONSE_CACHE: mock_cache}
+    build_runtime_data(hass, entry, response_cache=mock_cache)
 
     handler = _make_handler(entry, hass)
 
@@ -1296,8 +1293,7 @@ async def test_advanced_settings_ttl_zero_accepted(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
     mock_cache = MagicMock()
     mock_cache.invalidate.return_value = 0
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_RESPONSE_CACHE: mock_cache}
+    build_runtime_data(hass, entry, response_cache=mock_cache)
     handler = _make_handler(entry, hass)
 
     with patch.object(
@@ -1322,7 +1318,7 @@ async def test_advanced_settings_ttl_zero_accepted(hass: HomeAssistant) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Test 46 — advanced_settings: no cache object in hass.data is safe
+# Test 46 — advanced_settings: no runtime data (entry not loaded) is safe
 # ---------------------------------------------------------------------------
 
 
@@ -3220,8 +3216,7 @@ def _make_mock_benchmarker(profile: Any = None) -> MagicMock:
 async def test_run_benchmarks_now_first_visit_shows_form(hass: HomeAssistant) -> None:
     """First visit (user_input=None) returns a form with step_id='run_benchmarks_now'."""
     entry = _entry_with_agents(hass, [_ollama_agent()])
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_BENCHMARKER: _make_mock_benchmarker()}
+    build_runtime_data(hass, entry, benchmarker=_make_mock_benchmarker())
     handler = _make_handler(entry, hass)
 
     # Let the (mocked) benchmark task run to completion instead of discarding the
@@ -3239,8 +3234,7 @@ async def test_run_benchmarks_now_launches_ollama_and_existing(hass: HomeAssista
     agents = [_ollama_agent("a1"), _existing_agent("a2"), _local_agent("a3")]
     entry = _entry_with_agents(hass, agents)
     mock_bm = _make_mock_benchmarker()
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_BENCHMARKER: mock_bm}
+    build_runtime_data(hass, entry, benchmarker=mock_bm)
     handler = _make_handler(entry, hass)
 
     result = await handler.async_step_run_benchmarks_now()
@@ -3262,8 +3256,7 @@ async def test_run_benchmarks_now_skips_web_search(hass: HomeAssistant) -> None:
     ws = _web_search_agent("ws1")
     entry = _entry_with_agents(hass, [ws])
     mock_bm = _make_mock_benchmarker()
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_BENCHMARKER: mock_bm}
+    build_runtime_data(hass, entry, benchmarker=mock_bm)
     handler = _make_handler(entry, hass)
 
     await handler.async_step_run_benchmarks_now()
@@ -3275,8 +3268,7 @@ async def test_run_benchmarks_now_refresh_does_not_relaunch(hass: HomeAssistant)
     """Submitting the form (user_input is not None) must NOT fire new benchmark tasks."""
     entry = _entry_with_agents(hass, [_ollama_agent()])
     mock_bm = _make_mock_benchmarker()
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_BENCHMARKER: mock_bm}
+    build_runtime_data(hass, entry, benchmarker=mock_bm)
     handler = _make_handler(entry, hass)
 
     result = await handler.async_step_run_benchmarks_now({"back_to_menu": False})
@@ -3289,8 +3281,7 @@ async def test_run_benchmarks_now_refresh_does_not_relaunch(hass: HomeAssistant)
 async def test_run_benchmarks_now_back_to_menu(hass: HomeAssistant) -> None:
     """Submitting with back_to_menu=True returns to the init menu."""
     entry = _entry_with_agents(hass, [])
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {DATA_BENCHMARKER: _make_mock_benchmarker()}
+    build_runtime_data(hass, entry, benchmarker=_make_mock_benchmarker())
     handler = _make_handler(entry, hass)
 
     result = await handler.async_step_run_benchmarks_now({"back_to_menu": True})
@@ -3302,11 +3293,11 @@ async def test_run_benchmarks_now_back_to_menu(hass: HomeAssistant) -> None:
 async def test_run_benchmarks_now_no_benchmarker(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """When DATA_BENCHMARKER is absent the step still returns a form gracefully."""
+    """When the entry has no runtime data the step still returns a form gracefully."""
     mock_config_entry.add_to_hass(hass)
     handler = _make_handler(mock_config_entry, hass)
 
-    # No benchmarker in hass.data at all
+    # No runtime data on the entry at all
     result = await handler.async_step_run_benchmarks_now()
 
     assert result["type"] == FlowResultType.FORM

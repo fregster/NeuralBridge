@@ -70,6 +70,7 @@ from .ollama_client import OllamaClient, OllamaResponse  # noqa: TC001
 from .persistent_store import AsyncPersistentStore
 
 if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
@@ -118,10 +119,6 @@ class AgentBenchmarker(AsyncPersistentStore[dict[str, Any]]):
     Profiles are persisted via HA's ``Store`` under ``neuralbridge.benchmark``.
     On load, stale profiles whose ``probe_suite_version`` does not match
     ``BENCHMARK_PROBE_SUITE_VERSION`` are automatically invalidated.
-
-    Args:
-        hass:                  Home Assistant instance.
-        warm_up_delay_seconds: Seconds to sleep before probes fire.
     """
 
     def __init__(
@@ -130,6 +127,7 @@ class AgentBenchmarker(AsyncPersistentStore[dict[str, Any]]):
         warm_up_delay_seconds: int = 60,
         debug_probes: bool = False,
         inter_probe_delay_seconds: int = 0,
+        config_entry: "ConfigEntry | None" = None,
     ) -> None:
         """Initialise the benchmarker.
 
@@ -146,6 +144,7 @@ class AgentBenchmarker(AsyncPersistentStore[dict[str, Any]]):
                                         Defaults to 0 (no delay) when not configured via HA;
                                         :mod:`.__init__` passes the configured value (default
                                         ``DEFAULT_BENCHMARK_INTER_PROBE_DELAY``) in production.
+            config_entry:               Owning entry; its unload cancels benchmark tasks.
         """
         super().__init__(hass, BENCHMARK_STORAGE_KEY, BENCHMARK_STORAGE_VERSION)
         self._hass = hass
@@ -164,6 +163,7 @@ class AgentBenchmarker(AsyncPersistentStore[dict[str, Any]]):
             run_benchmark_fn=lambda aid, cfg: self.async_run_benchmark(aid, cfg),  # noqa: PLW0108
             warm_up_delay_seconds=warm_up_delay_seconds,
             host_classifier=self._host_classifier,
+            config_entry=config_entry,
         )
 
     # ------------------------------------------------------------------

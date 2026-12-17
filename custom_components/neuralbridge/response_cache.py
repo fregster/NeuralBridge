@@ -245,7 +245,7 @@ class CachedResponse:
 class ResponseCache:
     """Short-TTL response cache for deduplicated conversation answers.
 
-    Instances are stored in ``hass.data`` so the options flow handler can
+    Instances live on the entry's ``runtime_data`` so the options flow handler can
     call :meth:`invalidate` and :meth:`configure` without restarting the
     integration.
 

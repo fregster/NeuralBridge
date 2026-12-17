@@ -3,6 +3,10 @@
 Tracks consecutive failures per agent and temporarily skips agents that have
 exceeded the failure threshold, preventing timeout accumulation when a service
 is known-down.
+
+Logging follows Home Assistant's log-when-unavailable rule: one WARNING when an
+agent's circuit first opens, one INFO when the agent next succeeds.  Re-trips
+after a failed half-open retry are logged at DEBUG only.
 """
 
 from __future__ import annotations
@@ -21,6 +25,8 @@ class CircuitState:
     failure_count: int = 0
     tripped: bool = False
     trip_time: float = field(default_factory=float)
+    reported_down: bool = False
+    """True from the first trip until a success; keeps the logs to one line each way."""
 
 
 class CircuitBreaker:
@@ -67,10 +73,7 @@ class CircuitBreaker:
             return False
 
         if time.monotonic() - state.trip_time > self._cooldown:
-            _LOGGER.info(
-                "Circuit breaker cooldown expired for agent %s, allowing retry",
-                agent_id,
-            )
+            _LOGGER.debug("Circuit breaker cooldown expired for agent %s, allowing retry", agent_id)
             state.tripped = False
             state.failure_count = 0
             return False
@@ -83,8 +86,12 @@ class CircuitBreaker:
         Args:
             agent_id: Unique identifier for the agent.
         """
-        if agent_id in self._states:
-            self._states[agent_id] = CircuitState()
+        state = self._states.get(agent_id)
+        if state is None:
+            return
+        if state.reported_down:
+            _LOGGER.info("Agent %s is available again; circuit breaker closed", agent_id)
+        self._states[agent_id] = CircuitState()
 
     def record_failure(self, agent_id: str) -> None:
         """Record a failed agent call; trip the circuit if threshold is reached.
@@ -97,7 +104,9 @@ class CircuitBreaker:
         if state.failure_count >= self._failure_threshold and not state.tripped:
             state.tripped = True
             state.trip_time = time.monotonic()
-            _LOGGER.warning(
+            log = _LOGGER.debug if state.reported_down else _LOGGER.warning
+            state.reported_down = True
+            log(
                 "Circuit breaker tripped for agent %s after %d failures; will retry in %d seconds",
                 agent_id,
                 state.failure_count,

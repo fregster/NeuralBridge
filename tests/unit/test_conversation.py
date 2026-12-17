@@ -71,8 +71,6 @@ from custom_components.neuralbridge.const import (
     CONF_STRATEGY_MAP,
     CONF_SYSTEM_PROMPT,
     CONF_TIMEOUT,
-    DATA_BENCHMARKER,
-    DATA_CIRCUIT_BREAKER,
     DEFAULT_ROUTER_COMPLEXITY,
     DOMAIN,
     EVENT_ANNOUNCE_SENT,
@@ -134,6 +132,7 @@ from custom_components.neuralbridge.preference_memory import (
     PREF_CATEGORY_SOURCE,
     PreferenceMemory,
 )
+from tests.conftest import build_runtime_data
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -202,10 +201,11 @@ def _entry_with_guard_rails(*agents: dict[str, Any]) -> MockConfigEntry:
 
 
 def test_agent_initialization(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -> None:
-    """NeuralBridgeAgent stores name and unique_id from the config entry."""
+    """NeuralBridgeAgent is the device's main entity, keyed by the config entry."""
     agent = NeuralBridgeAgent(hass, mock_config_entry)
 
-    assert agent._attr_name == "NeuralBridge"
+    assert agent.has_entity_name
+    assert agent._attr_name is None
     assert agent._attr_unique_id == mock_config_entry.entry_id
 
 
@@ -2645,17 +2645,12 @@ async def test_classify_with_router_pass_dispatches_signal(
     assert expected in dispatched
 
 
-# ---------------------------------------------------------------------------
-# Test 74 — NeuralBridgeAgent reads CircuitBreaker from hass.data
-# ---------------------------------------------------------------------------
-
-
-def test_agent_reads_circuit_breaker_from_hass_data(hass: HomeAssistant) -> None:
-    """NeuralBridgeAgent uses the CircuitBreaker instance stored in hass.data."""
+def test_agent_reads_circuit_breaker_from_runtime_data(hass: HomeAssistant) -> None:
+    """NeuralBridgeAgent uses the CircuitBreaker instance on entry.runtime_data."""
     cb = CircuitBreaker(failure_threshold=99)
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {DATA_CIRCUIT_BREAKER: cb}
+    build_runtime_data(hass, entry, circuit_breaker=cb)
 
     conv_agent = NeuralBridgeAgent(hass, entry)
 
@@ -7089,10 +7084,7 @@ async def test_process_with_ollama_calls_update_realworld_telemetry(
     agent_cfg = _make_ollama_agent(agent_id="telem-1", name="Telem")
 
     mock_benchmarker = MagicMock(spec=AgentBenchmarker)
-    # Populate hass.data so _get_benchmarker() finds the mock benchmarker
-    hass.data.setdefault(DOMAIN, {}).setdefault(mock_config_entry.entry_id, {})[
-        DATA_BENCHMARKER
-    ] = mock_benchmarker
+    build_runtime_data(hass, mock_config_entry, benchmarker=mock_benchmarker)
 
     mock_client = MagicMock()
     mock_client.chat = AsyncMock(
