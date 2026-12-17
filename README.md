@@ -3,14 +3,14 @@
 > Priority-based AI agent routing for Home Assistant's Assist pipeline
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
-[![HA Version](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-blue.svg)](https://www.home-assistant.io/)
+[![HA Version](https://img.shields.io/badge/Home%20Assistant-2026.3%2B-blue.svg)](https://www.home-assistant.io/)
 [![License](https://img.shields.io/github/license/fregster/NeuralBridge)](LICENSE)
 [![CI](https://github.com/fregster/NeuralBridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fregster/NeuralBridge/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/fregster/NeuralBridge?include_prereleases)](https://github.com/fregster/NeuralBridge/releases)
 
-> **Status:** pre-release. No tagged release exists yet; install from the default branch through
-> HACS custom repositories (below). The first release and the HACS default listing are being
-> prepared; see [the release programme](docs/planning/platinum-programme.md).
+> **Status:** beta. Releases are published on GitHub and install through HACS as a custom
+> repository (below) while the listing in the HACS default store is pending. See
+> [the release programme](docs/planning/platinum-programme.md).
 
 NeuralBridge turns Home Assistant's Assist pipeline into an intelligent, multi-agent routing system. Configure any number of AI agents — local, cloud, or self-hosted — and NeuralBridge automatically tries them in priority order, failing over gracefully when one is unavailable.
 
@@ -35,6 +35,9 @@ NeuralBridge turns Home Assistant's Assist pipeline into an intelligent, multi-a
 - [Example Setups](#example-setups)
 - [Ollama Setup](#ollama-setup)
 - [Troubleshooting](#troubleshooting)
+- [How data updates](#how-data-updates)
+- [Supported agents and providers](#supported-agents-and-providers)
+- [Known limitations](#known-limitations)
 - [Actions](#actions)
 - [Removing NeuralBridge](#removing-neuralbridge)
 - [Development](#development)
@@ -322,6 +325,10 @@ Each agent exposes a statistics sensor in Home Assistant:
 
 **Entity:** `sensor.neuralbridge_<agent_name>_statistics`
 
+All NeuralBridge sensors are **diagnostic** entities on the *NeuralBridge* service device.
+The per-agent sensors are **disabled by default**; enable the ones you want under
+**Settings → Devices & services → NeuralBridge → device → entities**.
+
 | Attribute | Description |
 |---|---|
 | `request_count` | Total requests processed |
@@ -337,10 +344,9 @@ Each agent exposes a statistics sensor in Home Assistant:
 
 ## Requirements
 
-- **Home Assistant** 2026.1 or newer. The automated tests run against 2026.2; on newer versions
-  router agents that use an HA conversation integration have a known issue (see
-  [Troubleshooting](#router-always-falls-back-on-newer-home-assistant)).
-- **better-profanity** 0.7.0+ (installed automatically by Home Assistant)
+- **Home Assistant** 2026.3 or newer. Every change is tested on 2026.3 (the minimum) and on a
+  current release.
+- **better-profanity** 0.7.0 (installed automatically by Home Assistant)
 - At least one AI agent: the built-in Home Assistant agent, any HA conversation integration (Ollama, OpenAI, Google Gemini, Anthropic …), a direct Ollama server, or a Brave Search API key
 - **detoxify** (optional, for the ML toxicity stage of guard rails): about 200 MB including PyTorch. It is not installed automatically and is not supported on Home Assistant OS.
 
@@ -547,13 +553,11 @@ On Home Assistant OS, use the machine's LAN IP instead of `localhost`.
 - Check HA logs for routing errors: `custom_components.neuralbridge`
 - Confirm the agent's target service is running (Ollama, cloud integration)
 
-### Router always falls back on newer Home Assistant
+### Router always falls back (`string value is None at 'conversation_id'`)
 
-**Known issue:** on recent Home Assistant releases a router agent that uses an HA conversation
-integration (for example the Ollama integration) fails on every request, logging
-`string value is None at 'conversation_id'` and then `applying fallback`. Requests are still
-answered, using the router's fallback decision, but the classification is skipped. The fix is
-the first item in the release programme.
+Versions before 0.2.0 sent an empty conversation ID that Home Assistant 2026.3 and later
+reject, so router and integration agents failed and the fallback answer was used. Update to
+0.2.0 or later.
 
 ### Ollama connection failed during setup
 
@@ -597,9 +601,48 @@ See [docs/user-guide/agent-configuration.md](docs/user-guide/agent-configuration
 
 ---
 
+## How data updates
+
+NeuralBridge does not poll anything. Each Assist request is routed when it arrives, and the
+sensors update immediately after each request through Home Assistant's dispatcher. Benchmark
+profiles are refreshed in the background when an agent is saved (if enabled) or when you call
+`neuralbridge.run_benchmark`. Learned preferences and benchmark profiles are kept in Home
+Assistant's storage (`.storage/`) and survive restarts; conversation history is kept in memory
+only.
+
+---
+
+## Supported agents and providers
+
+NeuralBridge has no physical devices. It routes to:
+
+| Agent type | Works with |
+|---|---|
+| Home Assistant (built-in) | `conversation.home_assistant`, the built-in intent engine (device control) |
+| Existing integration | Any Home Assistant conversation agent: the Ollama, OpenAI, Google Gemini and Anthropic integrations, and others |
+| Ollama (direct) | An Ollama server reached over HTTP, without the Home Assistant Ollama integration |
+| Web search | Brave Search, Brave Answers, or both combined (API key required) |
+
+---
+
+## Known limitations
+
+- One NeuralBridge entry per Home Assistant instance (it can hold any number of agents).
+- Routing quality depends on the router model. Small models can misclassify; the router's
+  fallback setting decides what happens when its reply cannot be parsed.
+- A compound command is split into at most three parts.
+- Conversation memory is held in memory and is lost on restart.
+- The optional `detoxify` guard-rail stage needs PyTorch (about 200 MB) and is not available on
+  Home Assistant OS.
+- Web search needs a Brave API key and sends the query text to Brave.
+
+---
+
 ## Actions
 
-NeuralBridge registers these actions (Developer tools → Actions):
+NeuralBridge registers these actions (Developer tools → Actions). They are always available;
+calling one with an unknown agent, a missing value or no loaded NeuralBridge entry raises a
+clear error instead of doing nothing.
 
 | Action | Fields | What it does |
 |---|---|---|
@@ -616,6 +659,14 @@ data:
   value: BBC
   category: source
 ```
+
+---
+
+## Diagnostics
+
+**Settings → Devices & services → NeuralBridge → ⋮ → Download diagnostics** gives a support
+file with your agent set-up, statistics, circuit-breaker states and benchmark summaries. API
+keys, URLs, prompts and conversation content are removed from it.
 
 ---
 
@@ -682,4 +733,6 @@ privately as described in [.github/SECURITY.md](.github/SECURITY.md).
 
 ## License
 
-GNU General Public License v3.0; see [LICENSE](LICENSE).
+Dual-licensed: the Home Assistant integration (`custom_components/neuralbridge/`) and
+`hacs.json` are **Apache-2.0**; everything else (tests, tools, docs) is **GPL-3.0-or-later**.
+See [docs/LICENSING.md](docs/LICENSING.md).

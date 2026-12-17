@@ -20,7 +20,7 @@ release to the Marketplace, and reach HA Quality Scale Platinum. Rule status is 
 The baseline findings are in
 [docs/planning/2026-12-quality-review.md](docs/planning/2026-12-quality-review.md).
 **Pick work from the programme by item ID.** Do not start an item that depends on an open
-decision (D3–D6; D1 and D2 are decided); ask the maintainer.
+decision (D5 and D6 are open; D1–D4 are decided, see the programme); ask the maintainer.
 
 This repository is its own git repo inside a parent folder of other repos. **Change only this
 repository.** Sibling repos (e.g. `ha-pyronix-intergration`, which is the reference for gates,
@@ -30,8 +30,9 @@ release and Quality Scale patterns) may be *read* for examples, never edited.
 
 ```bash
 uv sync                     # Python 3.14 venv in .venv from uv.lock (pinned HA 2026.10.4 harness)
-uv run pre-commit install   # once per clone
+uv run pre-commit install   # once per clone: installs the pre-commit AND pre-push hooks
 make check                  # ruff check → ruff format --check → mypy → pytest (100 %). Must be green.
+make precommit              # every commit-stage hook over every file (what CI's lint job runs)
 ```
 
 - **Always use `make <target>` or `uv run <tool>`.** Never run bare `pytest`, `python3`, `ruff`
@@ -53,17 +54,27 @@ make check                  # ruff check → ruff format --check → mypy → py
   per-test timeout. Fix a warning at its source; only Home Assistant's own warnings may get a
   narrowly scoped ignore with a comment.
 
-## Gates (what currently blocks you)
+## Gates
 
-| Stage | Runs | Status |
-|---|---|---|
-| Commit | pre-commit: ruff `--fix`, ruff format, whitespace, YAML/JSON | Partial: no mypy, tests or secret scan (P0.5) |
-| Pre-push | none | Planned (P0.5) |
-| PR → `main` | CI: ruff, black, mypy, pytest at 100 % | **Not required to merge** (P0.4); hassfest/HACS only on `main` (P0.3) |
-| Release | none | Planned (P1.3); see [docs/RELEASING.md](docs/RELEASING.md) |
+| Stage | Runs |
+|---|---|
+| Commit (pre-commit) | whitespace/EOF/line endings, TOML/YAML/JSON, large files, private keys, gitleaks, ruff check, ruff format, codespell, actionlint, zizmor, mypy (`custom_components`, `tools`), module-size ratchet |
+| Push (pre-push) | the whole test suite, fixed order, stop at first failure |
+| Push to `dev`, PR to `dev`/`main` (`ci.yml`) | `lint`, `test` (100 %, plus `config_flow.py` at 100 % on its own), `test-min-ha` (HA 2026.3.x), `test-devmode` (asyncio debug), `hassfest`, `hacs`, `secrets` (gitleaks history), `workflows` (actionlint + zizmor). **All are required checks on `main`.** |
+| Tag `v*` on `main` (`release.yml`) | tag = manifest version, commit on `main`, every CI job again, then the GitHub Release (+ zip) that HACS installs |
+| Reports only | CodeQL, OSV dependency audit (`osv-scanner.toml`), nightly Hypothesis + weekly mutmut (`nightly.yml`), weekly newest-HA run (`compat.yml`) |
 
-Treat `make check` as the gate whatever CI enforces. Thresholds: 100 % coverage (line; branch
-from P0.8), mypy `--strict`, ruff complexity ≤ 15 (moving to 10), line length 100.
+Branch model (decision D3): work on `dev` (directly for small changes, or a branch per
+programme item with a PR into `dev`); `main` only moves through a PR from `dev` that passes
+every required check; releases are tags on `main`. Details: [docs/RELEASING.md](docs/RELEASING.md).
+
+Thresholds: 100 % coverage, mypy `--strict`, ruff complexity ≤ 15, line length 100.
+
+**Module-size ratchet** (`tools/check_module_size.py`, `[tool.module-size]` in
+`pyproject.toml`): 300 lines for `custom_components/`, 500 for `tests/`, 200 for `tools/`.
+Files over budget are listed in `[tool.module-size.baseline]` and **may only shrink**; when one
+shrinks, lower its number, and remove it once it is within budget. Never raise a baseline to
+make room: split the module by responsibility instead.
 
 ## Agent types (critical: do not confuse these)
 
@@ -98,11 +109,17 @@ conversation.py  NeuralBridgeAgent (ConversationEntity): async_process → _comp
   ├─ fragment_processor.py (compound commands), prompt_builder.py, entity_context.py
   └─ preference_memory.py / preference_analyser.py (adaptive learning, F15)
 agent_benchmark.py + benchmark_*.py + probes/   agent capability profiling (F14)
+__init__.py      async_setup (actions) / async_setup_entry / unload
+runtime_data.py  NeuralBridgeData on entry.runtime_data; merged_config(entry)
+services.py      the four actions, registered once in async_setup
+entity.py        base entity: has_entity_name, service DeviceInfo, dispatcher wiring
+diagnostics.py   redacted config-entry diagnostics
 config_flow.py   setup + options flow (2,700 lines; split planned in P6.4)
-sensor.py        statistics / per-agent / preferences sensors (dispatcher-driven)
+sensor.py        statistics / per-agent / preferences sensors (diagnostic, dispatcher-driven)
 const/           constants package, one module per domain (see below)
 languages/*.yaml own i18n for UI labels and spoken responses (en_gb is the source)
 prompts/*.txt    router / agent / safety prompt templates
+brand/           icons and logos (generated by tools/brand/generate_brand.py; never edit by hand)
 ```
 
 More detail: [docs/architecture/README.md](docs/architecture/README.md).
@@ -123,10 +140,11 @@ constructor or a small Protocol (P4.1).
 - Local first: try local agents before cloud ones, send the cloud only what it needs, and make
   cloud use visible to the user.
 
-### Home Assistant patterns (use these; the old code is being migrated)
+### Home Assistant patterns (the code follows these; keep it that way)
 - HTTP: `async_get_clientsession(hass)` injected into clients. **Never** create
   `aiohttp.ClientSession()` (Platinum `inject-websession`).
-- Entry state: `entry.runtime_data` (typed dataclass), not `hass.data[DOMAIN]` (P2.1).
+- Entry state: `entry.runtime_data` (`NeuralBridgeData`, `runtime_data.py`). Never `hass.data`.
+  Code that may run while the entry is unloaded uses `get_runtime_data()` (returns `None`).
 - Services: register in `async_setup`; raise `ServiceValidationError` / `HomeAssistantError`
   with a `translation_key`.
 - Background work: `entry.async_create_background_task`, not `hass.async_create_task`.
@@ -136,6 +154,9 @@ constructor or a small Protocol (P4.1).
   `hass.async_add_executor_job`. Every network call has an `asyncio.timeout`.
 - `conversation.process` payloads: **omit** optional keys; never send `None` (current HA
   rejects `conversation_id: None`, which caused a production bug).
+- A HA conversation response with `response_type == "error"` is a failure, never an answer.
+- `manifest.json` must not contain `homeassistant` (hassfest rejects it for custom
+  integrations); the minimum HA lives in `hacs.json` only.
 
 ### Constants
 `const/` is a package. **Never add constants to `const/__init__.py`.** Add them to the domain
@@ -171,7 +192,15 @@ and `__all__`).
   mock `hass.services.async_call` there.** That is what catches HA schema changes.
 - No real network: the HA harness blocks sockets, and the current harness turns an attempted
   connection into a test error.
-- Parsers of untrusted input get property tests (Hypothesis) as P4.4 lands.
+- Parsers of untrusted input get property tests (Hypothesis, `@pytest.mark.hypothesis`). The
+  default profile is fast; `HYPOTHESIS_PROFILE=nightly uv run pytest -m hypothesis --no-cov
+  --timeout=0` runs 5,000 examples each (the nightly workflow does this).
+- Integration tier layout: `tests/integration/conftest.py` (fixtures `conversation_ready`,
+  `add_fake_llms`, `setup_neuralbridge`), `fake_llm.py` (a real `ConversationEntity` whose reply
+  you set and which records what it received), `agent_configs.py` (agent dict builders),
+  `conversation_client.py` (`converse()`, `speech()`).
+- Shared unit fixtures for runtime data live in `tests/conftest.py` (`make_runtime_data`,
+  `setup_integration`, `loaded_entry`).
 - Async tests need no `@pytest.mark.asyncio` (`asyncio_mode = auto`); never put it on a sync
   test.
 
@@ -183,6 +212,10 @@ and `__all__`).
   `docs/architecture/`).
 - Root Markdown files: only `README.md`, `AGENTS.md` and `CLAUDE.md`. GitHub community files
   (`CONTRIBUTING.md`, `SECURITY.md`, templates) live in `.github/`.
+- **Licensing (decision D4):** `custom_components/**` and `hacs.json` are Apache-2.0; everything
+  else is GPL-3.0-or-later. `REUSE.toml` maps paths to licences, so files need no SPDX header;
+  `reuse lint` runs in CI. The root `LICENSE` (GPL-3.0) must stay, because GitHub and HACS read
+  it. See [docs/LICENSING.md](docs/LICENSING.md).
 - **Ask before creating a new top-level or `docs/` directory.** Programme items that name a new
   path (e.g. `tools/`, `brand/`) count as approved.
 
@@ -203,8 +236,9 @@ services. Remove any personal data from log excerpts before putting them in docs
 
 - Commit only when the maintainer asks. One concern per commit. Conventional prefixes:
   `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `chore:`, `ci:`, `security:`.
-- Branch per programme item: `p0.1-router-conversation-id`. PRs target `main` (decision D3; until
-  then `dev` is the integration branch).
+- Work on `dev` (decision D3). For a programme item, branch from `dev`
+  (`p0.1-router-conversation-id`) and open the PR into `dev`. Only the release flow opens PRs
+  from `dev` into `main`.
 - Multi-line commit messages: write the message to a file and use `git commit -F <file>`. Inline
   multi-line `-m` strings and heredocs break some agent terminals.
 - When pre-commit auto-fixes files, `git add` them and commit again.
