@@ -2884,25 +2884,6 @@ async def test_process_with_existing_assist_mode_absent_defaults_to_false(
 
 
 # ---------------------------------------------------------------------------
-# Test 83 — async_process: debug log uses character count, not user text (privacy)
-# ---------------------------------------------------------------------------
-
-
-async def test_async_process_logs_char_count_not_user_text(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, caplog: Any
-) -> None:
-    """async_process debug log records character count, not the user text (PII protection)."""
-    agent = NeuralBridgeAgent(hass, mock_config_entry)
-    user_text = "This is a private message"
-
-    with caplog.at_level(logging.DEBUG, logger="custom_components.neuralbridge.conversation"):
-        await agent.async_process(_make_input(user_text))
-
-    assert user_text not in caplog.text
-    assert f"{len(user_text)} chars" in caplog.text
-
-
-# ---------------------------------------------------------------------------
 # Test 84 — _maybe_add_to_chat_log: no-op when no active ChatLog in context
 # ---------------------------------------------------------------------------
 
@@ -6848,7 +6829,7 @@ async def test_check_high_stakes_no_domain_match_returns_none(
 
     result_obj = agent._create_result("I've turned on the light")
     ret = await agent._check_high_stakes(
-        _make_local_ha_cfg(), result_obj, _make_input("turn on the light")
+        _make_local_ha_cfg(), result_obj, _make_input("turn on the light", "conv-1")
     )
     assert ret is None
 

@@ -94,7 +94,11 @@ class ConfirmationFlows:
         Returns:
             A ConversationResult if a pending response was resolved, else None.
         """
-        conv_id = user_input.conversation_id or "default"
+        # Pending confirmations are keyed by the real conversation id only. Without one
+        # there is nothing this turn may confirm (fail closed, never a shared key).
+        conv_id = user_input.conversation_id
+        if not conv_id:
+            return None
 
         # --- High-stakes confirmation check (Feature 4) ---
         hs_pending = await self._agent._high_stakes_cache.get_pending(conv_id)
@@ -110,7 +114,12 @@ class ConfirmationFlows:
         if pref_result is not None:
             return pref_result
 
-        # --- Guard rail confirmation check (yes/no only) ---
+        return await self._resolve_guard_rail_confirmation(user_input, conv_id)
+
+    async def _resolve_guard_rail_confirmation(
+        self, user_input: "ConversationInput", conv_id: str
+    ) -> "ConversationResult | None":
+        """Resolve a yes/no answer to a pending guard-rail notify-ask in *conv_id*."""
         if user_input.text.lower() not in ("yes", "no"):
             return None
 

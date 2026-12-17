@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from homeassistant.components.conversation import (
+    ChatLog,
     ConversationEntity,
     ConversationEntityFeature,
     ConversationInput,
@@ -273,11 +275,21 @@ class NeuralBridgeAgent(NeuralBridgeEntity, ConversationEntity):
         data = get_runtime_data(self._config_entry)
         return data.benchmarker if data else None
 
-    async def async_process(self, user_input: ConversationInput) -> ConversationResult:
-        """Process a user input through the priority-based routing system."""
+    async def _async_handle_message(
+        self, user_input: ConversationInput, chat_log: ChatLog
+    ) -> ConversationResult:
+        """Route one turn. HA's ``async_process`` has opened the chat session and log.
+
+        The turn runs under the session's id (HA creates one when the caller sent
+        none), so results, pending confirmations and session memory are all keyed by
+        the real conversation, never by a shared fallback key.
+        """
+        conversation_id = chat_log.conversation_id
+        user_input = replace(user_input, conversation_id=conversation_id)
         _LOGGER.debug("Processing input: %d chars", len(user_input.text))
         result = await self._pipeline._compute_result(user_input)
         result = await self._confirmation._analyse_and_suggest(user_input, result)
+        result.conversation_id = conversation_id
         self._maybe_add_to_chat_log(result)
         return result
 
@@ -512,15 +524,7 @@ class NeuralBridgeAgent(NeuralBridgeEntity, ConversationEntity):
     def _create_result(
         self, response_text: str, conversation_id: str | None = None
     ) -> ConversationResult:
-        """Create a successful conversation result.
-
-        Args:
-            response_text: The text to return to the user.
-            conversation_id: The conversation session ID to echo back to the caller.
-
-        Returns:
-            A ConversationResult with the given speech text.
-        """
+        """Return a result speaking *response_text* for *conversation_id*."""
         response = intent.IntentResponse(language=self.hass.config.language)
         response.async_set_speech(response_text)
         return ConversationResult(response=response, conversation_id=conversation_id)
@@ -528,15 +532,7 @@ class NeuralBridgeAgent(NeuralBridgeEntity, ConversationEntity):
     def _create_error_result(
         self, error_message: str, conversation_id: str | None = None
     ) -> ConversationResult:
-        """Create an error conversation result.
-
-        Args:
-            error_message: The error text to return to the user.
-            conversation_id: The conversation session ID to echo back to the caller.
-
-        Returns:
-            A ConversationResult with the given error speech text.
-        """
+        """Return an error result speaking *error_message* for *conversation_id*."""
         response = intent.IntentResponse(language=self.hass.config.language)
         response.async_set_speech(error_message)
         return ConversationResult(response=response, conversation_id=conversation_id)

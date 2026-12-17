@@ -63,7 +63,9 @@ class HighStakesHandler:
             denial/wrong passphrase, or None if the input is unrecognised.
         """
         original_result, _entity_ids = hs_pending
-        conv_id = user_input.conversation_id or "default"
+        conv_id = user_input.conversation_id
+        if not conv_id:  # Pending actions only exist per conversation; never resolve one.
+            return None
         config = self._agent._get_config()
         secret_enabled = config.get(
             CONF_HIGH_STAKES_SECRET_ENABLED, DEFAULT_HIGH_STAKES_SECRET_ENABLED
@@ -125,7 +127,12 @@ class HighStakesHandler:
         if agent_type not in (AGENT_TYPE_LOCAL_HA, AGENT_TYPE_INTEGRATED):
             return None
 
-        conv_key = user_input.conversation_id or "default"
+        conv_key = user_input.conversation_id
+        if not conv_key:
+            # No conversation to hold a pending action in: withhold the result (fail closed).
+            return self._agent._create_error_result(
+                self._agent._localized("responses", "high_stakes_cancelled"), None
+            )
         hs_domains: list[str] = config.get(CONF_HIGH_STAKES_DOMAINS, DEFAULT_HIGH_STAKES_DOMAINS)
 
         # Use captured entity IDs from the LLM proxy — the only reliable detection method.
