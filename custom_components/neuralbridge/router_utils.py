@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
+from .benchmark_probes import BENCHMARK_PROBES, PROBES_BY_DIMENSION
 from .const import (
     CANNOT_ANSWER_SENTINEL,
     CONF_AGENT_NAME,
@@ -169,9 +170,11 @@ def _deterministic_classify(text: str) -> RouterDecision | None:
 # ---------------------------------------------------------------------------
 
 # Feature 11 — Broadcast announce trigger phrases
+# A trigger phrase is followed by whitespace or ends the input; a bare trigger ("broadcast")
+# must match so it is rejected as empty rather than announced verbatim.
 _ANNOUNCE_RE = re.compile(
-    r"^(?:announce:?\s+|broadcast\s+|tell\s+everyone(?:\s+that)?\s+"
-    r"|say\s+on\s+all\s+(?:the\s+)?speakers\s+)",
+    r"^(?:announce:?|broadcast|tell\s+everyone(?:\s+that)?"
+    r"|say\s+on\s+all\s+(?:the\s+)?speakers)(?:\s+|$)",
     re.IGNORECASE,
 )
 # Maximum number of characters kept in the announce event preview field
@@ -242,6 +245,16 @@ def _split_compound_input(text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _dimension_max(dimension: str) -> int:
+    """Return the maximum score for *dimension*: one point per probe in the suite."""
+    return len(PROBES_BY_DIMENSION.get(dimension, ()))
+
+
+def _format_score(score: int | None, maximum: int) -> str:
+    """Format a benchmark score as ``"score/maximum"``, or ``"n/a"`` when unscored."""
+    return f"{score}/{maximum}" if score is not None else "n/a"
+
+
 def _build_capability_block(
     processing_agents: list[dict[str, Any]],
     benchmarker: "AgentBenchmarker | None",
@@ -273,17 +286,13 @@ def _build_capability_block(
         from .agent_benchmark import BenchmarkStatus  # noqa: PLC0415
 
         if profile is not None and profile.status == BenchmarkStatus.COMPLETE:
-            cap = f"{profile.capability_score}/8"
-            reasoning = (
-                f"{profile.score_reasoning}/2" if profile.score_reasoning is not None else "n/a"
+            cap = _format_score(profile.capability_score, len(BENCHMARK_PROBES))
+            reasoning = _format_score(profile.score_reasoning, _dimension_max("reasoning"))
+            inst = _format_score(
+                profile.score_instruction_following, _dimension_max("instruction_following")
             )
-            inst = (
-                f"{profile.score_instruction_following}/3"
-                if profile.score_instruction_following is not None
-                else "n/a"
-            )
-            factual = f"{profile.score_factual}/1" if profile.score_factual is not None else "n/a"
-            memory = f"{profile.score_memory}/1" if profile.score_memory is not None else "n/a"
+            factual = _format_score(profile.score_factual, _dimension_max("factual"))
+            memory = _format_score(profile.score_memory, _dimension_max("memory"))
             latency = (
                 str(int(profile.median_latency_ms))
                 if profile.median_latency_ms is not None
