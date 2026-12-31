@@ -20,7 +20,7 @@ dev = [
     { include-group = "ha" },
 ]
 lint = [
-    "ruff==0.17.7",
+    "ruff==0.17.8",
     "mypy==2.5.0",
     "codespell>=2.4",
     "pre-commit>=4.7",
@@ -32,7 +32,7 @@ test = [
     "pytest-cov>=7.0",
     "pytest-timeout>=2.4",
     "pytest-randomly>=3.16",
-    "hypothesis>=6.130",
+    "hypothesis>=6.178.0",
 ]
 # Home Assistant test harness. pytest-homeassistant-custom-component 0.13.375 pins
 # homeassistant==2026.10.4. This pin is bumped deliberately (with the conversation
